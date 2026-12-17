@@ -1,0 +1,6 @@
+server/world_state.json
+*.blend
+original-handoff.zip.bak
+colab-render/
+blender-v3/
+assets/models/blend/
