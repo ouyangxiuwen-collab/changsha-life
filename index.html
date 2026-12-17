@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>长沙人生 · Changsha Life</title>
+  <meta name="description" content="1:1 真实 3D 长沙五一广场多人联机沙盘：抽出身签、真人同屏逛老街、冲刺实时首富霸占全城巨幕！" />
+  <meta property="og:title" content="长沙人生 · Changsha Life（3D 五一广场多人联机）" />
+  <meta property="og:description" content="点开即玩 3D 真实长沙五一广场，和微信好友同屏逛潮宗街、油脂厂、太平老街，比拼实时首富榜！" />
+  <link rel="stylesheet" href="./game.css?v=20261213b" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="phone">
+
+    <!-- 开场：透出实时 3D 长沙城，顶部地铁站牌 + 底部深墨站台卡 -->
+    <section id="screen-intro" class="screen active intro-live">
+      <div class="intro-sign">
+        <span class="sign-badge line1">1</span><span class="sign-badge line2">2</span>
+        <span class="sign-name">五一广场</span><span class="sign-en">WUYI SQUARE</span>
+      </div>
+      <div class="intro-pill-card">
+        <div class="metro-line" id="ui-online-intro">CHANGSHA LIFE · 真人实时联机</div>
+        <h1 class="intro-title">长沙人生</h1>
+        <div class="metro-announce">下一站 —— 五一广场</div>
+        <div class="route-strip" aria-hidden="true">
+          <span>潮宗街</span><i></i><span class="on">五一广场</span><i></i><span>黄兴铜像</span><i></i><span>杜甫江阁</span><i></i><span>油脂厂</span>
+        </div>
+        <p class="intro-sub">终身只抽一次出身签 · 在 1:1 真实长沙城里打工、买房、冲首富榜</p>
+        <button class="btn-big" id="btn-intro">进城抽出身签 →</button>
+      </div>
+    </section>
+
+    <!-- 创角 + 终身出身签抽签 -->
+    <section id="screen-create" class="screen">
+      <div id="create-step-1" class="create-box">
+        <h2 class="create-title">准备进城</h2>
+        <p class="create-sub">每账号终身仅抽一次出身签，重开也改不了命。</p>
+        <div class="gender-row">
+          <button class="gender-card selected" data-gender="m"><span class="g-face">👦</span><span>男生</span></button>
+          <button class="gender-card" data-gender="f"><span class="g-face">👧</span><span>女生</span></button>
+        </div>
+        <input id="input-name" class="name-input" maxlength="6" placeholder="输入你的长沙昵称" value="小湘" />
+        <div class="odds-bar">
+          <span>👑 5% 五一拆迁户</span>
+          <span>🎓 15% 岳麓山学霸</span>
+          <span>💼 80% 负债打工人</span>
+        </div>
+        <button class="btn-big" id="btn-draw-fate">🎲 抽取我的终身出身签</button>
+      </div>
+
+      <div id="create-step-2" class="create-box hidden">
+        <div class="fate-card" id="fate-card"></div>
+        <div class="btn-col" style="margin-top:16px">
+          <button class="btn-big" id="btn-enter-world">认命进城，冲击长沙首富 →</button>
+          <button class="btn-ghost" id="btn-copy-fate">🖼️ 生成出身签海报发微信</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3D 城市永远作为底层活背景，开场直接可见 -->
+    <div class="viewport" id="world-viewport">
+      <div id="three-stage"></div>
+      <div id="pins-overlay"></div>
+      <div id="radio-danmaku"></div>
+      <div class="map-fab-row hidden" id="map-fab-row">
+        <button class="recenter-btn icon-fab" id="btn-sfx" title="音效开关">🔊</button>
+        <button class="recenter-btn icon-fab" id="btn-orbit-left" title="向左环绕">⟲</button>
+        <button class="recenter-btn icon-fab" id="btn-orbit-right" title="向右环绕">⟳</button>
+        <button class="recenter-btn icon-fab" id="btn-zoom-in" title="放大">＋</button>
+        <button class="recenter-btn icon-fab" id="btn-zoom-out" title="缩小">－</button>
+        <button class="recenter-btn" id="btn-lighting">☀️ 日照</button>
+        <button class="recenter-btn jz-guide" id="btn-juzizhou">🎆 橘子洲头</button>
+        <button class="recenter-btn" id="btn-recenter">🎯 回到我</button>
+        <button class="recenter-btn jz-guide" id="btn-biz" title="开店经营">🏪 经营</button>
+        <button class="recenter-btn jz-guide" id="btn-guide" title="新手引导（可重玩）">🎓 引导</button>
+      </div>
+      <div class="swipe-hint hidden" id="swipe-hint">单指拖动 · 双指缩放/环绕 · 点按钮切换光影</div>
+    </div>
+
+    <!-- 游戏主界面 HUD 层（叠加在 3D 城市之上） -->
+    <section id="screen-game" class="screen hud-layer">
+      <div class="hud-top-wrap">
+        <header class="topbar">
+          <div class="stat money" id="btn-finance"><span>🪙</span><b id="ui-money">120</b></div>
+          <div class="stat energy" title="精力"><span>⚡</span><b id="ui-energy">100</b></div>
+          <div class="stat hunger" title="饱腹"><span>🍜</span><b id="ui-hunger">90</b></div>
+          <div class="stat mood" title="心情"><span>🎉</span><b id="ui-mood">85</b></div>
+          <div class="stat debt" id="btn-debt"><span>🧾</span><b id="ui-debt">债2000</b></div>
+        </header>
+        <div class="locbar">
+          <span id="ui-fate-badge" class="fate-mini">💼 打工人</span>
+          <span id="ui-networth">身价 ¥-1880</span>
+          <span id="ui-weather"></span><span id="ui-clock">周五 23:25</span>
+        </div>
+
+        <!-- 长沙全城突发事件播报条 -->
+        <div class="event-banner" id="event-banner">
+          <span id="event-text">🎆 橘子洲烟花夜进行中 · 拍照/文创收益 ×1.8</span>
+        </div>
+
+        <!-- 顶部悬浮功能小胶囊 -->
+        <div class="feature-pills">
+          <button class="fpill" id="pill-rich">🏆 首富榜</button>
+          <button class="fpill" id="pill-radio">📻 广播</button>
+          <button class="fpill" id="pill-sea">🌊 湘江格</button>
+          <button class="fpill" id="pill-home">🏠 <span id="pill-home-txt">安家</span></button>
+          <button class="fpill" id="pill-emote">😊 互动</button>
+          <button class="fpill" id="pill-checkin">📸 合影</button>
+          <button class="fpill" id="pill-invite">🤝 <span id="ui-online-pill">在线1</span></button>
+        </div>
+
+        <!-- 当前目标条 -->
+        <div class="goalbar" id="goalbar">
+          <div class="goal-head">
+            <span class="goal-label">🎯 新手目标</span>
+            <span class="rent-countdown" id="rent-countdown">周六扣租 ¥260</span>
+          </div>
+          <div class="goal-text" id="goal-text">点五一广场气泡找强哥接第一单</div>
+          <div class="goal-steps" id="goal-steps"></div>
+          <div class="goal-progress hidden" id="goal-progress"><i id="goal-progress-fill"></i></div>
+        </div>
+      </div>
+
+      <nav class="bottomnav">
+        <button data-nav="center" class="active"><span>🏙️</span>全城</button>
+        <button data-nav="jobs"><span>💼</span>职业</button>
+        <button data-nav="rich"><span>🏆</span>首富榜</button>
+        <button data-nav="identity"><span>🪪</span>出身</button>
+        <button data-nav="moments"><span>📱</span>朋友圈<i class="dot hidden" id="moments-dot"></i></button>
+      </nav>
+    </section>
+
+    <div id="sheet-mask" class="hidden">
+      <div id="sheet">
+        <div class="sheet-handle"></div>
+        <div id="sheet-body"></div>
+      </div>
+    </div>
+
+    <div id="boot-overlay" role="status" aria-label="正在进入长沙">
+      <div class="boot-card">
+        <div class="boot-line">长沙地铁 · CHANGSHA METRO</div>
+        <div class="boot-station">下一站 —— 五一广场</div>
+        <div class="boot-bar"><i id="boot-fill"></i></div>
+        <div class="boot-stage" id="boot-stage">正在铺设五一广场街区…</div>
+      </div>
+    </div>
+    <div id="minigame" class="hidden"></div>
+    <div id="guide-hand" class="hidden">👆</div>
+    <div id="toasts"></div>
+    <div id="fx"></div>
+  </div>
+
+  <script type="module" src="./src/game.js?v=20261213d"></script>
+</body>
+</html>

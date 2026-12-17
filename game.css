@@ -1,0 +1,490 @@
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+html, body { position: fixed; inset: 0; width: 100%; height: 100%; background: #dbe2e8; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #0f172a; overflow: hidden; overscroll-behavior: none; touch-action: none; }
+.hidden { display: none !important; }
+
+/* 竖屏全屏，横屏/电脑同样铺满宽视野（不再锁死窄手机框！） */
+#phone { position: relative; width: 100%; height: 100%; overflow: hidden; background: #dbe2e8; touch-action: none; }
+.hud-top-wrap { position: relative; z-index: 8; pointer-events: none; }
+.hud-top-wrap > * { pointer-events: auto; }
+.map-fab-row { position: absolute; right: 10px; bottom: 72px; z-index: 9; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; max-width: 240px; }
+.recenter-btn { position: static; background: rgba(255,255,255,.95); border: 1.5px solid #cbd5e1; color: #0f172a; padding: 6px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 12px rgba(15,23,42,.15); white-space: nowrap; }
+.recenter-btn.icon-fab { width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; }
+.recenter-btn:active { transform: scale(.94); }
+.jz-guide { background: linear-gradient(135deg,#fff7e6,#ffe3c2); border-color: #f0b26b; color: #7c3f10; }
+
+/* ===== 横屏 / 电脑宽屏自动感应布局（清爽不拥挤，给 3D 长沙留足 80%+ 视野） ===== */
+@media (orientation: landscape) and (min-width: 600px) {
+  .create-box { max-width: 440px; margin: 0 auto; width: 100%; }
+
+  .hud-top-wrap {
+    position: absolute; top: 8px; left: 10px; right: 10px;
+    display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between;
+    gap: 8px; pointer-events: none;
+  }
+  .topbar {
+    pointer-events: auto; padding: 4px 8px; gap: 4px; border-radius: 999px;
+    box-shadow: 0 4px 14px rgba(15,23,42,.14); border: 1px solid #e2e8f0;
+    flex: 0 1 auto; background: rgba(255,255,255,.96);
+  }
+  .topbar .stat { padding: 3px 7px; font-size: 11px; gap: 3px; white-space: nowrap; flex: none; }
+  .topbar .stat.debt b { font-size: 11px; }
+  .locbar {
+    pointer-events: auto; border-radius: 999px; padding: 5px 10px; gap: 8px;
+    box-shadow: 0 4px 14px rgba(15,23,42,.12); border: 1px solid #e2e8f0;
+    font-size: 11px; white-space: nowrap; flex: 0 1 auto; background: rgba(255,255,255,.96);
+  }
+  .event-banner {
+    position: fixed; top: 58px; left: 50%; transform: translateX(-50%);
+    margin: 0; padding: 3px 12px; font-size: 10px; max-width: 340px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 7;
+    pointer-events: none;
+  }
+  .feature-pills { pointer-events: auto; padding: 0; gap: 4px; flex: 0 0 auto; }
+  .fpill { flex: none; padding: 5px 9px; font-size: 11px; white-space: nowrap; }
+  .goalbar {
+    pointer-events: auto; margin: 0; max-width: 245px; padding: 6px 10px; border-radius: 12px;
+    position: fixed; left: 10px; bottom: 10px; z-index: 9;
+  }
+  .goal-label, .rent-countdown { font-size: 10px; }
+  .goal-text { font-size: 11px; line-height: 1.3; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .goal-progress { margin-top: 4px; height: 4px; }
+
+  .bottomnav {
+    position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%);
+    width: auto; gap: 4px; padding: 4px 8px; border-radius: 999px;
+    border: 1px solid #e2e8f0; box-shadow: 0 8px 24px rgba(15,23,42,.16);
+    background: rgba(255,255,255,.96); z-index: 9;
+  }
+  .bottomnav button {
+    flex: none; padding: 5px 10px; flex-direction: row; align-items: center;
+    gap: 4px; font-size: 11px; border-radius: 999px; white-space: nowrap;
+  }
+  .bottomnav button span { font-size: 14px; line-height: 1; }
+  .bottomnav button.active { background: #dcfce7; color: #15803d; }
+
+  .map-fab-row { right: 10px; bottom: 10px; gap: 4px; max-width: 280px; }
+  .recenter-btn { padding: 5px 9px; font-size: 11px; }
+  .recenter-btn.icon-fab { width: 28px; height: 28px; font-size: 13px; }
+  .swipe-hint { display: none !important; }
+
+  /* 横屏时弹窗自动变成右侧精致侧边抽屉，不遮挡左侧 3D 城市 */
+  #sheet-mask { align-items: stretch; justify-content: flex-end; padding: 12px; }
+  #sheet { width: 390px; max-width: 46vw; max-height: 100%; border-radius: 20px; animation: slideLeft .22s ease-out; }
+  @keyframes slideLeft { from { transform: translateX(40px); opacity: 0; } }
+
+  /* 横屏小游戏居中卡片化（safe center：内容超高时靠顶对齐，滚动不裁切顶部） */
+  #minigame { justify-content: flex-start; justify-content: safe center; }
+  #minigame > * { max-width: 440px; }
+}
+
+/* 矮屏手机横屏（如 360~430px 高度）进一步减负，彻底不拥挤 */
+@media (orientation: landscape) and (max-height: 480px) {
+  .locbar { display: none; }
+  .event-banner { display: none; }
+  .goalbar { max-width: 210px; padding: 5px 9px; }
+  .pin3d-dot { width: 32px; height: 32px; font-size: 15px; }
+  .pin3d.tourist .pin3d-dot { width: 26px; height: 26px; font-size: 13px; }
+  .pin3d-label { font-size: 9px; padding: 1px 6px; }
+}
+
+/* 3D 底层全屏常驻，HUD/开场叠加其上（完全对标 Lagos Life！） */
+#world-viewport { position: absolute; inset: 0; z-index: 1; }
+.screen { position: absolute; inset: 0; display: none; flex-direction: column; z-index: 10; }
+.screen.active { display: flex; }
+.screen.hud-layer { pointer-events: none; justify-content: space-between; }
+.screen.hud-layer > * { pointer-events: auto; }
+
+/* 开场：直接透出背后活生生的 3D 阳光长沙城，底部浮一张纯白极简卡片 */
+.intro-live { justify-content: flex-end; align-items: center; padding: 24px 18px 34px; background: linear-gradient(180deg, transparent 52%, rgba(15,23,42,.22) 100%); pointer-events: none; }
+.intro-pill-card { pointer-events: auto; width: 100%; max-width: 420px; background: rgba(255,255,255,.94); backdrop-filter: blur(14px); border: 1.5px solid #ffffff; border-radius: 26px; padding: 22px 22px 20px; text-align: center; box-shadow: 0 20px 50px rgba(15,23,42,.22); color: #0f172a; }
+.metro-line { display: inline-block; background: #dcfce7; color: #15803d; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; margin-bottom: 10px; }
+.metro-announce { font-size: 26px; font-weight: 900; color: #0f172a; margin-bottom: 6px; }
+.intro-sub { font-size: 12px; color: #475569; margin-bottom: 16px; line-height: 1.5; }
+
+.btn-big { width: 100%; padding: 15px; border: none; border-radius: 999px; background: linear-gradient(135deg, #16a34a, #22c55e); color: #fff; font-size: 16px; font-weight: 800; letter-spacing: .5px; box-shadow: 0 10px 24px rgba(22,163,74,.32); cursor: pointer; }
+.btn-big:active { transform: scale(.97); }
+.btn-big:disabled, .btn-ghost:disabled { opacity: .45; }
+.btn-ghost { width: 100%; padding: 12px; border-radius: 999px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #334155; font-size: 14px; font-weight: 700; cursor: pointer; }
+
+/* 创角与终身出身签（明亮清爽卡片风） */
+#screen-create { padding: 50px 24px 32px; background: linear-gradient(180deg, #e0f2fe 0%, #f0fdf4 55%, #f8fafc 100%); overflow-y: auto; }
+.create-box { display: flex; flex-direction: column; height: 100%; }
+.create-title { font-size: 28px; font-weight: 900; color: #0f172a; }
+.create-sub { color: #64748b; font-size: 13px; margin: 6px 0 22px; }
+.gender-row { display: flex; gap: 14px; margin-bottom: 16px; }
+.gender-card { flex: 1; padding: 18px 0; border-radius: 20px; border: 2px solid #e2e8f0; background: #ffffff; color: #0f172a; font-size: 15px; font-weight: 800; display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; box-shadow: 0 6px 16px rgba(15,23,42,.06); }
+.gender-card.selected { border-color: #16a34a; background: #f0fdf4; }
+.g-face { font-size: 48px; }
+.name-input { width: 100%; padding: 14px; border-radius: 14px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #0f172a; font-size: 16px; font-weight: 700; text-align: center; margin-bottom: 16px; outline: none; user-select: text; }
+.odds-bar { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; color: #334155; font-weight: 700; background: #ffffff; border: 1px solid #e2e8f0; padding: 10px 12px; border-radius: 14px; margin-bottom: auto; }
+
+.fate-card { border-radius: 22px; padding: 24px 20px; background: #ffffff; border: 2px solid #f59e0b; box-shadow: 0 18px 40px rgba(15,23,42,.12); text-align: center; color: #0f172a; }
+.fate-card.tier-rich { border-color: #eab308; background: linear-gradient(160deg, #fefce8, #ffffff); }
+.fate-card.tier-mid { border-color: #a855f7; background: linear-gradient(160deg, #faf5ff, #ffffff); }
+.fate-card.tier-poor { border-color: #f43f5e; background: linear-gradient(160deg, #fff1f2, #ffffff); }
+.fate-kicker { font-size: 11px; letter-spacing: 2px; color: #d97706; font-weight: 800; }
+.fate-emoji { font-size: 56px; margin: 12px 0 8px; }
+.fate-title { font-size: 24px; font-weight: 900; color: #0f172a; }
+.fate-prob { display: inline-block; margin: 8px 0 14px; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; background: #fef3c7; color: #b45309; }
+.fate-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 14px; text-align: left; }
+.fate-stat { background: #f8fafc; border: 1px solid #e2e8f0; padding: 9px 11px; border-radius: 12px; font-size: 12px; color: #64748b; }
+.fate-stat b { display: block; font-size: 15px; color: #0f172a; margin-top: 2px; }
+.fate-desc { font-size: 13px; line-height: 1.6; color: #334155; }
+
+/* 顶栏（对标 Lagos Life 纯白悬浮药丸胶囊风） */
+.topbar { display: flex; gap: 6px; padding: 10px 12px 5px; padding-top: max(10px, env(safe-area-inset-top)); z-index: 6; background: rgba(255,255,255,.96); }
+.stat { flex: 1; display: flex; align-items: center; justify-content: center; gap: 4px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 999px; padding: 5px 7px; font-size: 12px; color: #0f172a; cursor: pointer; white-space: nowrap; }
+.stat.money b { color: #d97706; }
+.stat.debt b { color: #dc2626; font-size: 12px; }
+.stat.debt.clear b { color: #16a34a; }
+.bar { width: 38px; height: 6px; background: #e2e8f0; border-radius: 9px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #16a34a, #4ade80); transition: width .3s; }
+.stat.bump { animation: bump .4s; }
+@keyframes bump { 50% { transform: scale(1.12); } }
+
+.locbar { display: flex; justify-content: space-between; align-items: center; padding: 3px 14px 5px; font-size: 11px; color: #475569; background: rgba(255,255,255,.94); border-bottom: 1px solid #e2e8f0; font-weight: 700; }
+.fate-mini { background: #fef3c7; padding: 2px 9px; border-radius: 999px; color: #b45309; font-weight: 800; font-size: 11px; }
+
+/* 对标 Lagos Life 顶部白色药丸功能入口 + 全城突发事件条 + 街头广播弹幕 */
+.event-banner { margin: 5px 12px 0; padding: 5px 12px; border-radius: 999px; background: linear-gradient(90deg, #fffbeb, #fef2f2); border: 1px solid #fcd34d; color: #b45309; font-size: 11px; font-weight: 800; text-align: center; box-shadow: 0 3px 10px rgba(15,23,42,.08); pointer-events: auto; }
+.feature-pills { display: flex; gap: 5px; padding: 5px 12px 0; background: transparent; z-index: 7; position: relative; }
+.fpill { flex: 1; padding: 6px 4px; border-radius: 999px; border: 1px solid #cbd5e1; background: rgba(255,255,255,.94); color: #0f172a; font-size: 11px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 10px rgba(15,23,42,.08); white-space: nowrap; }
+.fpill:active { transform: scale(.96); }
+
+/* 街头广播全城飘字弹幕 */
+#radio-danmaku { position: absolute; left: 0; right: 0; top: 10%; height: 90px; pointer-events: none; z-index: 6; overflow: hidden; }
+.danmaku-item { position: absolute; left: 100%; white-space: nowrap; padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,.92); border: 1px solid #cbd5e1; color: #0f172a; font-size: 12px; font-weight: 800; box-shadow: 0 4px 12px rgba(15,23,42,.15); animation: danmakuFly 11s linear forwards; }
+.danmaku-item.mine { background: linear-gradient(135deg, #fef08a, #fde047); border-color: #d97706; color: #78350f; font-size: 13px; }
+@keyframes danmakuFly { from { transform: translateX(0); } to { transform: translateX(-140vw); } }
+
+/* 老板娘砍价界面 */
+.haggle-bar { width: 100%; height: 14px; border-radius: 999px; background: #e2e8f0; overflow: hidden; margin: 8px 0 14px; }
+.haggle-bar i { display: block; height: 100%; background: linear-gradient(90deg, #ef4444, #f59e0b, #22c55e); transition: width .3s; }
+.haggle-price { font-size: 34px; font-weight: 900; color: #16a34a; margin: 6px 0; }
+
+/* 3D 舞台与屏幕投影纯白圆形地标气泡（全程 GPU translate3d，彻底消灭手机闪屏） */
+#three-stage { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#three-stage canvas { display: block; width: 100% !important; height: 100% !important; touch-action: none; }
+#pins-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; contain: layout style; transform: translateZ(0); }
+.pin3d { position: absolute; left: 0; top: 0; touch-action: none; pointer-events: auto; display: flex; flex-direction: column; align-items: center; background: none; border: none; cursor: pointer; }
+.pin3d-dot { width: 26px; height: 26px; border-radius: 50%; background: rgba(255,255,255,.94); border: 1.5px solid #334155; box-shadow: 0 3px 10px rgba(15,23,42,.2); display: flex; align-items: center; justify-content: center; font-size: 13px; }
+.pin3d.locked .pin3d-dot { border-color: #94a3b8; background: rgba(248,250,252,.88); }
+.pin3d.main .pin3d-dot { border-color: #c99646; background: #fffbeb; animation: pulse 1.4s infinite; }
+.pin3d-label { margin-top: 2px; background: rgba(255,255,255,.92); border: 1px solid rgba(148,163,184,.45); color: #1e293b; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 6px rgba(15,23,42,.12); letter-spacing: .2px; }
+.pin3d.locked .pin3d-label { color: #64748b; }
+.pin3d.tourist .pin3d-dot { border-color: #64748b; background: rgba(255,255,255,.9); width: 20px; height: 20px; font-size: 11px; }
+.pin3d.tourist.stamped .pin3d-dot { border-color: #c99646; background: #fef9c3; }
+.pin3d.tourist .pin3d-label { font-size: 9px; padding: 1px 5px; border-color: rgba(148,163,184,.4); color: #475569; }
+.pin3d.tourist.stamped .pin3d-label { color: #92400e; border-color: #fcd34d; }
+.pin3d.remote-player { z-index: 7; }
+.rp-pill { display: inline-flex; align-items: center; gap: 3px; background: rgba(14, 165, 233, .95); color: #ffffff; border: 1.5px solid #ffffff; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; white-space: nowrap; box-shadow: 0 4px 12px rgba(2, 132, 199, .38); }
+
+/* 目标条（清爽白底橙边） */
+.goalbar { position: relative; z-index: 6; margin: 8px 12px 6px; padding: 9px 14px; border-radius: 14px; background: rgba(255,255,255,.95); border: 1.5px solid #fbbf24; box-shadow: 0 6px 18px rgba(15,23,42,.08); cursor: pointer; }
+.goal-head { display: flex; justify-content: space-between; align-items: center; }
+.goal-label { font-size: 11px; color: #d97706; font-weight: 800; white-space: nowrap; }
+.rent-countdown { font-size: 11px; color: #e11d48; font-weight: 800; white-space: nowrap; }
+.goal-text { font-size: 14px; font-weight: 800; color: #0f172a; margin-top: 2px; }
+.goal-progress { margin-top: 6px; height: 5px; border-radius: 9px; background: #e2e8f0; overflow: hidden; }
+.goal-progress i { display: block; height: 100%; width: 0; background: #16a34a; transition: width .4s; }
+.goalbar.flash { animation: flash .8s; }
+@keyframes flash { 30% { box-shadow: 0 0 0 4px rgba(251,191,36,.55); } }
+
+/* ===== 对标 Lagos Life：明亮清新白天长沙大地图 ===== */
+.viewport { position: relative; flex: 1; overflow: hidden; background: #dbe2e8; touch-action: none; cursor: grab; }
+.viewport:active { cursor: grabbing; }
+.world-board {
+  position: absolute; left: 0; top: 0; width: 1360px; height: 1120px;
+  background-color: #a8d896;
+  background-image:
+    radial-gradient(circle at 22% 30%, rgba(255,255,255,.22), transparent 36%),
+    linear-gradient(rgba(255,255,255,.16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.16) 1px, transparent 1px);
+  background-size: 100% 100%, 48px 48px, 48px 48px;
+  will-change: transform;
+}
+
+/* 地理地貌：翠绿岳麓山、清澈蓝湘江、嫩绿橘子洲、灰白城市主干道 */
+.geo-mountain { position: absolute; left: 24px; top: 320px; width: 255px; height: 470px; border-radius: 56% 44% 52% 42%; background: radial-gradient(circle at 42% 38%, #6bbf63, #4a9e48 78%); border: 3px solid rgba(255,255,255,.45); box-shadow: 0 12px 24px rgba(22,101,52,.18); display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.88); font-size: 20px; font-weight: 900; letter-spacing: 8px; pointer-events: none; text-shadow: 0 2px 6px rgba(0,0,0,.22); }
+.geo-river { position: absolute; left: 325px; top: 0; bottom: 0; width: 155px; background: linear-gradient(90deg, #38bdf8, #60cfff 50%, #38bdf8); border-left: 4px solid #e2e8f0; border-right: 4px solid #e2e8f0; display: flex; align-items: flex-start; justify-content: center; padding-top: 90px; color: rgba(255,255,255,.92); font-size: 18px; font-weight: 900; letter-spacing: 8px; pointer-events: none; text-shadow: 0 2px 6px rgba(2,132,199,.35); }
+.geo-island { position: absolute; left: 368px; top: 380px; width: 70px; height: 390px; border-radius: 999px; background: linear-gradient(180deg, #86d67a, #63ba5c); border: 3px solid #fef9c3; box-shadow: 0 8px 16px rgba(2,132,199,.25); display: flex; align-items: center; justify-content: center; writing-mode: vertical-rl; color: #ffffff; font-size: 15px; font-weight: 900; letter-spacing: 8px; pointer-events: none; text-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.geo-bridge { position: absolute; left: 260px; top: 528px; width: 245px; height: 28px; background: #cbd5e1; border-top: 3px solid #ffffff; border-bottom: 3px solid #94a3b8; box-shadow: 0 6px 14px rgba(15,23,42,.2); pointer-events: none; }
+.geo-road-h { position: absolute; left: 480px; right: 20px; height: 24px; background: #94a3b8; border-top: 2px solid #e2e8f0; border-bottom: 2px solid #e2e8f0; pointer-events: none; }
+.geo-road-v { position: absolute; top: 20px; bottom: 20px; width: 24px; background: #94a3b8; border-left: 2px solid #e2e8f0; border-right: 2px solid #e2e8f0; pointer-events: none; }
+.geo-tag { position: absolute; font-size: 12px; font-weight: 900; color: #1e293b; background: rgba(255,255,255,.88); padding: 2px 9px; border-radius: 999px; letter-spacing: 1px; pointer-events: none; box-shadow: 0 3px 8px rgba(15,23,42,.12); }
+
+/* 2.5D 微缩街区地块（纯白展台边框，立在明亮绿地大地图上） */
+.tile { position: absolute; transform: translate(-50%, -50%); border-radius: 22px; overflow: hidden; background: #ffffff; border: 4px solid #ffffff; transition: filter .4s, transform .2s; }
+.tile img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.tile.unlocked { box-shadow: 0 12px 28px rgba(15,23,42,.22), 0 0 0 2px #16a34a; }
+.tile.locked { filter: grayscale(.65) brightness(.85); border: 3px dashed #64748b; cursor: pointer; }
+.tile.locked:hover { filter: grayscale(.3) brightness(.95); }
+.tile-badge { position: absolute; left: 8px; top: 8px; background: rgba(255,255,255,.94); padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 900; color: #0f172a; box-shadow: 0 3px 8px rgba(0,0,0,.18); pointer-events: none; }
+.tile-lock-cta { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: rgba(241,245,249,.52); backdrop-filter: blur(2px); }
+.tile-lock-pill { background: #0f172a; color: #ffffff; padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 900; box-shadow: 0 6px 16px rgba(15,23,42,.3); }
+.tile-lock-job { font-size: 11px; color: #0f172a; font-weight: 800; background: rgba(255,255,255,.95); padding: 3px 10px; border-radius: 999px; }
+
+/* 外围地标地块 */
+.tile.mini-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: #ffffff; color: #0f172a; border: 3px solid #16a34a; box-shadow: 0 8px 20px rgba(15,23,42,.16); }
+.tile.mini-tile.locked { background: rgba(255,255,255,.88); border: 2.5px dashed #64748b; filter: none; }
+.mini-icon { font-size: 30px; }
+.mini-name { font-size: 12px; font-weight: 900; color: #0f172a; }
+
+/* 对标 Lagos Life：高对比度深框街头巨型广告牌（立在浅绿地图上超级醒目！） */
+.billboard { position: absolute; transform: translate(-50%, -50%); width: 154px; padding: 8px 10px; border-radius: 12px; background: #0f172a; border: 3px solid #ffffff; box-shadow: 0 10px 22px rgba(15,23,42,.35); color: #fff; text-align: left; cursor: pointer; z-index: 4; transition: transform .15s; }
+.billboard:active { transform: translate(-50%, -50%) scale(.95); }
+.billboard.gold { background: linear-gradient(135deg, #1e293b, #0f172a); border-color: #fbbf24; }
+.bb-tag { font-size: 9px; font-weight: 900; color: #38bdf8; letter-spacing: .5px; display: flex; justify-content: space-between; }
+.billboard.gold .bb-tag { color: #fbbf24; }
+.bb-text { font-size: 11px; font-weight: 800; margin-top: 3px; line-height: 1.35; color: #ffffff; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.billboard::after { content: ""; position: absolute; left: 50%; bottom: -12px; width: 6px; height: 12px; background: #334155; transform: translateX(-50%); }
+
+/* 全城在线市民头像（纯白药丸对话泡） */
+.citizen { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; pointer-events: none; z-index: 4; transition: left 3.5s linear, top 3.5s linear; }
+.citizen-say { background: #ffffff; border: 1px solid #cbd5e1; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; color: #0f172a; white-space: nowrap; margin-bottom: 3px; box-shadow: 0 3px 8px rgba(15,23,42,.14); }
+.citizen-dot { width: 28px; height: 28px; border-radius: 50%; background: #ffffff; border: 2.5px solid #16a34a; display: flex; align-items: center; justify-content: center; font-size: 14px; box-shadow: 0 4px 10px rgba(15,23,42,.2); }
+
+/* 头顶任务气泡 */
+.bubble { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; cursor: pointer; animation: float 2.2s ease-in-out infinite; z-index: 5; background: none; border: none; color: #0f172a; }
+.bubble-icon { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 20px; border: 3px solid #fff; box-shadow: 0 6px 14px rgba(15,23,42,.28); }
+.bubble::after { content: ""; width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #fff; margin-top: -2px; }
+.bubble-label { order: 3; margin-top: 3px; background: #ffffff; border: 1px solid #cbd5e1; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; color: #0f172a; white-space: nowrap; box-shadow: 0 4px 10px rgba(15,23,42,.16); }
+.b-job .bubble-icon { background: #f59e0b; }
+.b-shop .bubble-icon { background: #3b82f6; }
+.b-talk .bubble-icon { background: #ec4899; }
+.b-main .bubble-icon { background: #ef4444; animation: pulse 1s infinite; }
+.b-photo .bubble-icon { background: #8b5cf6; }
+@keyframes float { 50% { margin-top: -7px; } }
+@keyframes pulse { 50% { box-shadow: 0 0 0 10px rgba(239,68,68,.28); } }
+
+/* 主角小人 */
+.me { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; transition: left .75s cubic-bezier(.25,.8,.25,1), top .75s cubic-bezier(.25,.8,.25,1); z-index: 6; pointer-events: none; }
+.me-face { width: 42px; height: 42px; border-radius: 50%; background: #fff; display: flex; align-items: center; justify-content: center; font-size: 24px; border: 3px solid #16a34a; box-shadow: 0 6px 14px rgba(15,23,42,.3); }
+.plumbob { width: 12px; height: 18px; background: linear-gradient(135deg, #22c55e, #15803d); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); margin-bottom: 4px; animation: float 1.6s infinite; }
+
+.swipe-hint { position: absolute; bottom: 14px; left: 12px; z-index: 9; background: rgba(255,255,255,.92); padding: 6px 12px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #334155; pointer-events: none; box-shadow: 0 4px 12px rgba(15,23,42,.12); transition: opacity .6s; }
+
+/* 底部纯白导航栏 */
+.bottomnav { display: flex; padding: 6px 6px; padding-bottom: max(8px, env(safe-area-inset-bottom)); background: #ffffff; border-top: 1px solid #e2e8f0; z-index: 10; }
+.bottomnav button { position: relative; flex: 1; background: none; border: none; color: #64748b; font-size: 11px; font-weight: 800; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 0; cursor: pointer; }
+.bottomnav button span { font-size: 20px; }
+.bottomnav button.active { color: #16a34a; }
+.dot { position: absolute; top: 4px; right: 22%; width: 9px; height: 9px; border-radius: 50%; background: #ef4444; }
+
+/* 底部浅色抽屉弹窗 */
+#sheet-mask { position: absolute; inset: 0; background: rgba(15,23,42,.38); backdrop-filter: blur(3px); z-index: 20; display: flex; align-items: flex-end; }
+#sheet { width: 100%; max-height: 80%; overflow-y: auto; background: #ffffff; color: #0f172a; border-radius: 24px 24px 0 0; padding: 10px 18px 26px; box-shadow: 0 -10px 40px rgba(15,23,42,.18); animation: up .24s ease-out; }
+@keyframes up { from { transform: translateY(100%); } }
+.sheet-handle { width: 40px; height: 5px; border-radius: 9px; background: #cbd5e1; margin: 0 auto 14px; }
+.npc-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.npc-avatar { width: 54px; height: 54px; border-radius: 50%; background: #f1f5f9; border: 2px solid #e2e8f0; display: flex; align-items: center; justify-content: center; font-size: 30px; }
+.npc-name { font-size: 17px; font-weight: 900; color: #0f172a; }
+.npc-role { font-size: 12px; color: #64748b; }
+.speech { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 16px; padding: 14px 16px; font-size: 14px; line-height: 1.65; color: #1e293b; margin-bottom: 14px; }
+.btn-col { display: flex; flex-direction: column; gap: 10px; }
+.sheet-title { font-size: 18px; font-weight: 900; color: #0f172a; margin-bottom: 12px; }
+.item-row { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; background: #f8fafc; border: 1px solid #e2e8f0; margin-bottom: 8px; }
+.item-emoji { font-size: 28px; width: 42px; text-align: center; }
+.item-info { flex: 1; }
+.item-name { font-weight: 800; font-size: 14px; color: #0f172a; }
+.item-desc { font-size: 12px; color: #64748b; margin-top: 2px; }
+.item-btn { border: none; border-radius: 999px; padding: 8px 14px; background: #16a34a; color: #fff; font-weight: 800; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.item-btn:disabled { opacity: .35; }
+.moment { padding: 12px; border-radius: 14px; background: #f8fafc; border: 1px solid #e2e8f0; margin-bottom: 10px; font-size: 14px; line-height: 1.5; color: #0f172a; }
+.moment img { width: 100%; border-radius: 10px; margin-top: 8px; }
+.moment small { color: #64748b; display: block; margin-top: 6px; }
+.empty { color: #64748b; font-size: 14px; padding: 10px 0; }
+
+/* 小游戏（明亮活力浅色舞台） */
+#minigame { position: absolute; inset: 0; z-index: 30; background: linear-gradient(180deg, #e0f2fe 0%, #f0fdf4 55%, #ffffff 100%); color: #0f172a; display: flex; flex-direction: column; align-items: center; padding: 36px 22px 28px; overflow-y: auto; max-height: 100dvh; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+#minigame > * { flex-shrink: 0; } /* 矮屏横屏时内容滚动而非挤压/挤出屏幕 */
+.mg-title { font-size: 23px; font-weight: 900; color: #0f172a; }
+.mg-sub { color: #475569; font-size: 14px; margin: 6px 0 18px; text-align: center; }
+.mg-timer { font-size: 15px; font-weight: 900; color: #d97706; background: #fef3c7; padding: 4px 14px; border-radius: 999px; margin-bottom: 14px; }
+.road { position: relative; width: 100%; height: 116px; border-radius: 18px; background: repeating-linear-gradient(90deg, #475569 0 40px, #64748b 40px 80px); overflow: hidden; margin-bottom: 18px; box-shadow: 0 8px 20px rgba(15,23,42,.15); }
+.road::before { content: ""; position: absolute; left: 0; right: 0; top: 56px; height: 4px; background: repeating-linear-gradient(90deg, #fde047 0 24px, transparent 24px 48px); }
+.rider { position: absolute; top: 28px; font-size: 46px; transition: left .12s; transform: scaleX(-1); }
+.flag { position: absolute; right: 10px; top: 28px; font-size: 40px; }
+.tap-zone { margin-top: auto; width: 168px; height: 168px; border-radius: 50%; border: none; background: linear-gradient(135deg, #16a34a, #22c55e); color: #fff; font-size: 23px; font-weight: 900; box-shadow: 0 0 0 10px rgba(34,197,94,.2), 0 16px 32px rgba(22,163,74,.35); cursor: pointer; }
+.tap-zone:active { transform: scale(.93); }
+.cam-frame { position: relative; width: 100%; aspect-ratio: 4/3; border-radius: 18px; overflow: hidden; background: linear-gradient(180deg, #7dd3fc 0%, #bae6fd 48%, #a8d896 48%, #95c982 100%); border: 4px solid #fff; box-shadow: 0 10px 26px rgba(15,23,42,.18); margin-bottom: 18px; }
+.tourist { position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); font-size: 68px; transition: transform .15s; }
+.pose-meter { position: relative; width: 100%; height: 26px; border-radius: 999px; background: #e2e8f0; overflow: hidden; margin-bottom: 8px; }
+.pose-good { position: absolute; top: 0; bottom: 0; left: 40%; width: 20%; background: #22c55e; }
+.pose-needle { position: absolute; top: -2px; bottom: -2px; width: 6px; border-radius: 3px; background: #0f172a; }
+.shots { font-size: 26px; letter-spacing: 6px; margin: 6px 0; }
+.result-stars { font-size: 50px; letter-spacing: 6px; margin: 28px 0 10px; }
+.result-money { font-size: 36px; font-weight: 900; color: #16a34a; margin-bottom: 28px; }
+.flash-white { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.flash-white.go { animation: camflash .3s; }
+@keyframes camflash { 0% { opacity: .9; } 100% { opacity: 0; } }
+
+.recipe-order { display: flex; gap: 10px; justify-content: center; margin: 12px 0 18px; }
+.recipe-step { width: 64px; height: 64px; border-radius: 16px; background: #ffffff; border: 2px solid #cbd5e1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 24px; color: #0f172a; }
+.recipe-step small { font-size: 10px; color: #64748b; margin-top: 2px; }
+.recipe-step.done { border-color: #16a34a; background: #dcfce7; }
+.recipe-step.now { border-color: #f59e0b; box-shadow: 0 0 0 4px rgba(245,158,11,.25); transform: scale(1.06); }
+.recipe-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; margin-top: auto; }
+.recipe-btn { padding: 16px 10px; border-radius: 16px; border: 1.5px solid #cbd5e1; background: #ffffff; color: #0f172a; font-size: 15px; font-weight: 800; display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; box-shadow: 0 4px 12px rgba(15,23,42,.06); }
+.recipe-btn span { font-size: 28px; }
+.recipe-btn:active { transform: scale(.94); background: #f0fdf4; border-color: #16a34a; }
+.fashion-card { width: 100%; padding: 18px; border-radius: 18px; background: #ffffff; border: 1.5px solid #fbbf24; text-align: center; margin: 10px 0 18px; box-shadow: 0 8px 20px rgba(15,23,42,.08); }
+.fashion-vibe { font-size: 19px; font-weight: 900; color: #0f172a; margin-top: 6px; }
+
+#guide-hand { position: absolute; z-index: 15; font-size: 38px; pointer-events: none; animation: tapHint 1s ease-in-out infinite; filter: drop-shadow(0 4px 8px rgba(0,0,0,.35)); }
+@keyframes tapHint { 50% { transform: translateY(10px) scale(.9); } }
+
+#toasts { position: absolute; top: 118px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 40; pointer-events: none; }
+.toast { background: #0f172a; color: #ffffff; padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; box-shadow: 0 8px 20px rgba(15,23,42,.25); animation: tin .25s, tout .3s 2.3s forwards; }
+@keyframes tin { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes tout { to { opacity: 0; } }
+#fx { position: absolute; inset: 0; pointer-events: none; z-index: 45; }
+.coin { position: absolute; font-size: 22px; transition: all .7s cubic-bezier(.5,-0.3,.7,1); }
+
+/* ===== 美工升级：毛玻璃悬浮层与精致阴影（不改变布局） ===== */
+.topbar,.locbar,.bottomnav,.goalbar,.intro-pill-card,#sheet,.fpill,.recenter-btn,.event-banner{
+  backdrop-filter: blur(16px) saturate(1.25); -webkit-backdrop-filter: blur(16px) saturate(1.25);
+}
+.topbar,.bottomnav{background:rgba(255,255,255,.82)!important;box-shadow:0 10px 30px rgba(15,23,42,.14),inset 0 1px 0 rgba(255,255,255,.9)}
+.goalbar,.intro-pill-card{box-shadow:0 18px 44px rgba(15,23,42,.18),inset 0 1px 0 rgba(255,255,255,.95)}
+.btn-big{background:linear-gradient(135deg,#15803d,#22c55e 55%,#4ade80);box-shadow:0 12px 28px rgba(22,163,74,.36),inset 0 1px 0 rgba(255,255,255,.45)}
+.pin3d-label,.pin3d-dot{box-shadow:0 6px 18px rgba(15,23,42,.18)}
+#sheet{background:rgba(255,255,255,.94)}
+
+/* 写实影像感（调色/暗角/颗粒/景深/空气透视）已移入 Three.js 合成 Shader 多通道渲染，CSS 不再叠加滤镜，避免旋转闪烁 */
+
+/* ===== 进城加载仪式：地铁报站式进度，城市在身后浮现 ===== */
+#boot-overlay{position:absolute;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;padding:24px 18px calc(34px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,rgba(174,195,210,.55) 0%,rgba(15,23,42,.18) 62%,rgba(15,23,42,.34) 100%);transition:opacity .65s ease}
+#boot-overlay.done{opacity:0;pointer-events:none}
+.boot-card{width:100%;max-width:420px;background:rgba(255,255,255,.95);border:1.5px solid #fff;border-radius:26px;padding:22px;text-align:center;box-shadow:0 20px 50px rgba(15,23,42,.24);color:#0f172a}
+.boot-line{font-size:11px;font-weight:800;letter-spacing:2.5px;color:#16a34a}
+.boot-station{font-size:25px;font-weight:900;letter-spacing:1px;margin:8px 0 16px}
+.boot-bar{height:8px;border-radius:999px;background:#e2e8f0;overflow:hidden}
+.boot-bar i{display:block;height:100%;width:6%;border-radius:999px;background:linear-gradient(90deg,#15803d,#22c55e,#4ade80);transition:width .45s cubic-bezier(.22,1,.36,1)}
+.boot-stage{font-size:12px;color:#64748b;margin-top:11px;min-height:17px}
+.fate-card.reveal{animation:fateReveal .72s cubic-bezier(.2,1.35,.35,1)}
+@keyframes fateReveal{0%{transform:rotateY(88deg) scale(.92);opacity:0}55%{transform:rotateY(-7deg) scale(1.03);opacity:1}100%{transform:rotateY(0) scale(1)}}
+.create-box.shuffling{animation:fateShuffle .11s ease-in-out infinite alternate}
+@keyframes fateShuffle{from{transform:translateY(0) rotate(-.35deg)}to{transform:translateY(-3px) rotate(.35deg)}}
+.save-code{width:100%;min-height:92px;border:1.5px solid #cbd5e1;border-radius:14px;padding:11px;font-size:11px;line-height:1.5;color:#334155;word-break:break-all;resize:vertical;background:#f8fafc}
+@media (prefers-reduced-motion:reduce){#boot-overlay,.boot-bar i{transition:none}.fate-card.reveal,.create-box.shuffling{animation:none}}
+
+/* ===== 2026-12-14 大改：深墨站台 + 长沙红 + 熔金（对标晚霞/霓虹夜市摄影的色彩）===== */
+.intro-live{justify-content:space-between;padding:max(18px,env(safe-area-inset-top)) 16px calc(22px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,rgba(10,14,24,.34) 0%,transparent 30%,transparent 52%,rgba(10,10,18,.52) 100%)}
+.intro-sign{pointer-events:none;align-self:flex-start;display:flex;align-items:center;gap:8px;background:rgba(13,17,28,.88);border:1px solid rgba(255,255,255,.22);border-radius:14px;padding:9px 14px 9px 10px;box-shadow:0 12px 30px rgba(5,8,16,.4);color:#fff}
+.sign-badge{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;font-size:14px;font-weight:900;color:#fff}
+.sign-badge.line1{background:#c8102e}
+.sign-badge.line2{background:#009a8c}
+.sign-name{font-size:19px;font-weight:900;letter-spacing:3px}
+.sign-en{font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,.62)}
+.intro-pill-card{background:linear-gradient(165deg,rgba(24,20,30,.94),rgba(43,18,24,.94));border:1px solid rgba(255,196,110,.4);border-radius:26px;padding:20px 22px 20px;color:#fff;box-shadow:0 26px 60px rgba(8,6,14,.55),inset 0 1px 0 rgba(255,255,255,.14)}
+.metro-line{background:rgba(255,183,77,.16);color:#ffcf87;border:1px solid rgba(255,183,77,.45)}
+.intro-title{font-family:"Songti SC","STSong","SimSun",serif;font-size:46px;font-weight:900;letter-spacing:10px;line-height:1.15;margin:2px 0 2px;background:linear-gradient(180deg,#fff6e0,#ffc978 72%,#ff9a4d);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none}
+.metro-announce{font-size:17px;font-weight:800;letter-spacing:2px;color:#ffe9c4;margin-bottom:12px}
+.route-strip{display:flex;align-items:center;justify-content:center;gap:5px;margin:0 auto 13px;max-width:360px;font-size:10.5px;font-weight:700;color:rgba(255,255,255,.66)}
+.route-strip i{flex:1;height:2px;border-radius:2px;background:linear-gradient(90deg,rgba(255,154,77,.25),rgba(255,154,77,.75))}
+.route-strip span{position:relative;padding-top:9px;white-space:nowrap}
+.route-strip span::before{content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);width:7px;height:7px;border-radius:50%;background:#2b1620;border:2px solid #ff9a4d}
+.route-strip span.on{color:#ffd28a}
+.route-strip span.on::before{background:#ffc978;box-shadow:0 0 10px rgba(255,183,77,.95)}
+.intro-sub{color:rgba(255,240,220,.78);font-size:12.5px}
+.btn-big{background:linear-gradient(135deg,#d90429,#ff5a3c 58%,#ff8a3c);box-shadow:0 12px 28px rgba(217,4,41,.42);font-size:17px;letter-spacing:1.5px}
+#boot-overlay{background:linear-gradient(180deg,rgba(16,20,36,.5) 0%,rgba(30,16,26,.34) 55%,rgba(12,10,20,.62) 100%)}
+.boot-card{background:linear-gradient(165deg,rgba(24,20,30,.95),rgba(43,18,24,.95));border:1px solid rgba(255,196,110,.42);color:#fff;box-shadow:0 26px 60px rgba(8,6,14,.55)}
+.boot-line{color:#ffcf87}
+.boot-station{color:#fff3da}
+.boot-bar{background:rgba(255,255,255,.16)}
+.boot-bar i{background:linear-gradient(90deg,#d90429,#ff8a3c,#ffc978)}
+.boot-stage{color:rgba(255,240,220,.75)}
+.goalbar{background:linear-gradient(150deg,rgba(20,22,34,.94),rgba(46,20,28,.94));border:1px solid rgba(255,196,110,.5);border-radius:16px;box-shadow:0 14px 34px rgba(8,8,18,.42)}
+.goal-label{color:#ffc978;font-size:12px}
+.rent-countdown{color:#ffb3ab}
+.goal-text{color:#fff;font-size:15px}
+.goal-progress{background:rgba(255,255,255,.18)}
+.goal-progress i{background:linear-gradient(90deg,#ff8a3c,#ffc978)}
+.goal-steps{display:flex;align-items:center;gap:4px;margin-top:9px}
+.gstep{font-size:10.5px;font-weight:800;color:rgba(255,255,255,.52);background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);padding:3px 8px;border-radius:999px;white-space:nowrap}
+.gstep.now{color:#2b1620;background:linear-gradient(135deg,#ffc978,#ff9a4d);border-color:transparent;box-shadow:0 4px 14px rgba(255,154,77,.5)}
+.gstep.done{color:#9be7b0;border-color:rgba(120,230,160,.4)}
+.gstep-line{flex:1;height:2px;border-radius:2px;background:rgba(255,255,255,.18);min-width:6px}
+#ui-weather{color:#b45309;font-weight:800}
+#screen-create{background:linear-gradient(180deg,#1c1626 0%,#3a1620 58%,#57231f 100%)}
+.create-title{color:#fff3da;font-family:"Songti SC","STSong","SimSun",serif;letter-spacing:4px}
+.create-sub{color:rgba(255,240,220,.72)}
+.gender-card.selected{border-color:#ff8a3c;background:#fff4e8}
+@media (max-width:380px){.intro-title{font-size:38px;letter-spacing:7px}.route-strip{font-size:9.5px}.gstep{font-size:9.5px;padding:3px 6px}}
+
+/* ===== 表情动作气泡 / 轮盘 / 合影打卡 ===== */
+.emote-bubble{position:absolute;left:0;top:0;pointer-events:none;white-space:nowrap;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,.96);border:1.5px solid #f0b26b;color:#7c3f10;font-size:14px;font-weight:900;box-shadow:0 6px 18px rgba(15,23,42,.22);will-change:transform,opacity}
+.emote-bubble::after{content:'';position:absolute;left:50%;bottom:-6px;transform:translateX(-50%);border:6px solid transparent;border-top-color:rgba(255,255,255,.96);border-bottom:none}
+.emote-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:6px 0 4px}
+.emote-btn{padding:16px 4px 12px;border-radius:18px;border:1.5px solid #e2e8f0;background:#fff;cursor:pointer;font-size:13px;font-weight:800;color:#334155;display:flex;flex-direction:column;align-items:center;gap:6px}
+.emote-btn span{font-size:30px;line-height:1}
+.emote-btn:active{transform:scale(.94);background:#fff7e6;border-color:#f0b26b}
+.checkin-card-img{width:100%;max-width:320px;border-radius:16px;box-shadow:0 12px 28px rgba(15,23,42,.2);margin:4px auto 10px;display:block}
+.city-event-banner{background:linear-gradient(90deg,#1e1b4b,#7c2d12,#1e1b4b)!important;color:#fde68a!important;border-color:#f59e0b!important}
+
+/* ===== 🎓 新手引导任务链 ===== */
+#tutorial-card{position:absolute;left:12px;right:12px;bottom:calc(82px + env(safe-area-inset-bottom,0px));z-index:26;max-width:430px;margin:0 auto;padding:13px 16px 10px;border-radius:18px;color:#fff;background:linear-gradient(150deg,rgba(20,22,34,.96),rgba(64,26,32,.96));border:1.5px solid rgba(255,196,110,.65);box-shadow:0 18px 44px rgba(8,8,18,.5);animation:tutIn .3s ease-out}
+@keyframes tutIn{from{opacity:0;transform:translateY(14px)}}
+.tut-head{display:flex;justify-content:space-between;align-items:center}
+.tut-kicker{font-size:11px;font-weight:900;letter-spacing:1.5px;color:#ffc978}
+.tut-count{font-size:11px;font-weight:800;color:rgba(255,255,255,.65)}
+.tut-bar{height:5px;border-radius:9px;background:rgba(255,255,255,.16);overflow:hidden;margin:7px 0 9px}
+.tut-bar i{display:block;height:100%;width:0;border-radius:9px;background:linear-gradient(90deg,#ff8a3c,#ffc978);transition:width .4s}
+.tut-title{font-size:17px;font-weight:900;line-height:1.3}
+.tut-text{font-size:13.5px;line-height:1.55;color:rgba(255,243,218,.92);margin-top:4px}
+.tut-claim{width:100%;margin-top:11px}
+.tut-actions{display:flex;justify-content:space-between;margin-top:6px}
+.tut-link{background:none;border:none;color:rgba(255,255,255,.62);font-size:12px;font-weight:700;padding:6px 2px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.tut-link:active{color:#ffc978}
+#tutorial-chip{position:absolute;top:calc(10px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:35;max-width:92%;padding:9px 16px;border-radius:999px;border:1.5px solid rgba(255,196,110,.8);background:rgba(20,22,34,.94);color:#ffe9c4;font-size:13px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 10px 28px rgba(8,8,18,.45);cursor:pointer}
+.tut-highlight{outline:3px solid #ffb020!important;outline-offset:2px;box-shadow:0 0 0 6px rgba(255,176,32,.35),0 0 22px rgba(255,150,40,.75)!important;animation:tutPulse 1.1s ease-in-out infinite;position:relative;z-index:6}
+.pin3d.tut-highlight{outline:none!important;box-shadow:none!important;position:absolute;z-index:7}
+.pin3d.tut-highlight .pin3d-dot{border:3px solid #ffb020;background:#fff7e0;box-shadow:0 0 0 7px rgba(255,176,32,.4),0 0 24px rgba(255,150,40,.85)}
+.pin3d.tut-highlight .pin3d-label{background:#ffb020;color:#3a1c00;border-color:#ffb020}
+@keyframes tutPulse{50%{outline-color:#ff8a3c;box-shadow:0 0 0 10px rgba(255,150,40,.18),0 0 30px rgba(255,150,40,.9)}}
+#guide-hand{z-index:36}
+#guide-hand.tut-hand-drag{animation:tutDrag 1.5s ease-in-out infinite}
+@keyframes tutDrag{0%,100%{transform:translateX(-46px)}50%{transform:translateX(46px)}}
+@media (prefers-reduced-motion:reduce){#tutorial-card{animation:none}.tut-highlight{animation:none}#guide-hand.tut-hand-drag{animation:none}}
+
+/* 🎓 目标标记：跳动箭头 + 扩散光圈 + 边缘方向指示 */
+#tut-arrow{position:absolute;z-index:37;width:36px;height:36px;margin-left:-18px;transform:translateY(-100%);pointer-events:none;text-align:center}
+#tut-arrow span{display:inline-block;font-size:30px;line-height:36px;color:#ff8a3c;text-shadow:0 2px 0 #fff,0 -2px 0 #fff,2px 0 0 #fff,-2px 0 0 #fff,0 6px 14px rgba(255,120,20,.55);animation:tutBounce .75s ease-in-out infinite}
+@keyframes tutBounce{0%,100%{transform:translateY(-9px)}50%{transform:translateY(3px)}}
+#tut-ring{position:absolute;z-index:34;border:3px solid rgba(255,150,40,.95);border-radius:999px;pointer-events:none;box-shadow:0 0 18px rgba(255,150,40,.55),inset 0 0 14px rgba(255,176,32,.35)}
+#tut-ring::after{content:'';position:absolute;inset:-3px;border:3px solid rgba(255,176,32,.85);border-radius:999px;animation:tutRipple 1.3s ease-out infinite}
+@keyframes tutRipple{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.55);opacity:0}}
+#tut-edge{position:absolute;z-index:37;transform:translate(-50%,-50%);display:flex;align-items:center;gap:7px;padding:10px 14px;border-radius:999px;border:2px solid #ffb020;background:rgba(20,22,34,.94);color:#ffe9c4;font-size:13px;font-weight:900;white-space:nowrap;box-shadow:0 12px 30px rgba(8,8,18,.5);cursor:pointer;animation:tutEdgePulse 1.1s ease-in-out infinite}
+#tut-edge-arrow{display:inline-block;color:#ffb020;font-size:16px;line-height:1}
+@keyframes tutEdgePulse{50%{box-shadow:0 0 0 8px rgba(255,176,32,.28),0 12px 30px rgba(8,8,18,.5)}}
+@media (prefers-reduced-motion:reduce){#tut-arrow span,#tut-ring::after,#tut-edge{animation:none}}
+
+/* 🎭 场景小游戏 */
+.pin3d.scene-game .pin3d-dot{border-color:#7c3aed;background:#f3e8ff;width:24px;height:24px}
+.pin3d.scene-game .pin3d-label{background:#7c3aed;color:#fff;border-color:#7c3aed}
+.poem-card{width:100%;padding:26px 16px;border-radius:20px;background:linear-gradient(150deg,#1c1626,#57231f);color:#fff3da;text-align:center;margin:8px 0 18px;box-shadow:0 16px 36px rgba(28,22,38,.35)}
+.poem-line{font-size:23px;font-weight:900;letter-spacing:2px;line-height:1.5}
+.poem-from{margin-top:10px;font-size:12px;color:rgba(255,243,218,.7);font-weight:700}
+.poem-opt{font-size:16px;font-weight:900;padding:14px}
+.dice-row{display:flex;align-items:center;gap:14px;margin:16px 0}
+.dice-side{text-align:center;background:#fff;border:1.5px solid #e2e8f0;border-radius:18px;padding:16px 20px;box-shadow:0 10px 26px rgba(15,23,42,.1)}
+.dice-name{font-size:13px;font-weight:900;color:#475569}
+.dice-faces{font-size:52px;line-height:1.25;min-width:118px}
+.dice-vs{font-size:18px;font-weight:900;color:#e11d48}
+#paint-canvas{width:max(180px,min(92vw,430px,calc((100dvh - 190px)*8/7)));height:auto;aspect-ratio:8/7;border-radius:18px;border:2px solid #f0b26b;box-shadow:0 14px 34px rgba(15,23,42,.16);touch-action:none;background:#fffdf5}
+
+/* 🗺️ 街区专属游戏 */
+.fw-stage{position:relative;width:240px;height:240px;margin:14px 0 8px}
+.fw-target{position:absolute;left:50%;top:50%;width:150px;height:150px;transform:translate(-50%,-50%);border:5px solid #f59e0b;border-radius:50%;box-shadow:0 0 24px rgba(245,158,11,.5)}
+.fw-ring{position:absolute;left:50%;top:50%;width:230px;height:230px;border:4px solid #e11d48;border-radius:50%}
+.fw-burst{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:64px;opacity:0}
+.fw-burst.go{animation:fwBurst .65s ease-out}
+@keyframes fwBurst{0%{opacity:1;transform:translate(-50%,-50%) scale(.5)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.7)}}
+.coffee-cup{position:relative;width:150px;height:190px;margin:14px 0 8px;border:5px solid #92400e;border-top:none;border-radius:0 0 26px 26px;overflow:hidden;background:#fff}
+.coffee-good{position:absolute;left:0;right:0;bottom:62%;height:24%;background:rgba(22,163,74,.28);border-top:2px dashed #16a34a;border-bottom:2px dashed #16a34a;z-index:2}
+.coffee-fill{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(180deg,#b45309,#78350f)}
+.coffee-emoji{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);font-size:44px;z-index:3}
+.pin3d.npc-qa .pin3d-dot{border-color:#d97706;background:#fff7e0;width:28px;height:28px;font-size:16px;animation:pulse 1.6s infinite}
+.pin3d.npc-qa .pin3d-label{background:#d97706;color:#fff;border-color:#d97706}
