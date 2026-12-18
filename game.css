@@ -83,7 +83,7 @@ html, body { position: fixed; inset: 0; width: 100%; height: 100%; background: #
   .event-banner { display: none; }
   .goalbar { max-width: 210px; padding: 5px 9px; }
   .pin3d-dot { width: 32px; height: 32px; font-size: 15px; }
-  .pin3d.tourist .pin3d-dot { width: 26px; height: 26px; font-size: 13px; }
+  .pin3d.pin-tourist .pin3d-dot { width: 26px; height: 26px; font-size: 13px; }
   .pin3d-label { font-size: 9px; padding: 1px 6px; }
 }
 
@@ -172,10 +172,10 @@ html, body { position: fixed; inset: 0; width: 100%; height: 100%; background: #
 .pin3d.main .pin3d-dot { border-color: #c99646; background: #fffbeb; animation: pulse 1.4s infinite; }
 .pin3d-label { margin-top: 2px; background: rgba(255,255,255,.92); border: 1px solid rgba(148,163,184,.45); color: #1e293b; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 6px rgba(15,23,42,.12); letter-spacing: .2px; }
 .pin3d.locked .pin3d-label { color: #64748b; }
-.pin3d.tourist .pin3d-dot { border-color: #64748b; background: rgba(255,255,255,.9); width: 20px; height: 20px; font-size: 11px; }
-.pin3d.tourist.stamped .pin3d-dot { border-color: #c99646; background: #fef9c3; }
-.pin3d.tourist .pin3d-label { font-size: 9px; padding: 1px 5px; border-color: rgba(148,163,184,.4); color: #475569; }
-.pin3d.tourist.stamped .pin3d-label { color: #92400e; border-color: #fcd34d; }
+.pin3d.pin-tourist .pin3d-dot { border-color: #64748b; background: rgba(255,255,255,.9); width: 20px; height: 20px; font-size: 11px; }
+.pin3d.pin-tourist.stamped .pin3d-dot { border-color: #c99646; background: #fef9c3; }
+.pin3d.pin-tourist .pin3d-label { font-size: 9px; padding: 1px 5px; border-color: rgba(148,163,184,.4); color: #475569; }
+.pin3d.pin-tourist.stamped .pin3d-label { color: #92400e; border-color: #fcd34d; }
 .pin3d.remote-player { z-index: 7; }
 .rp-pill { display: inline-flex; align-items: center; gap: 3px; background: rgba(14, 165, 233, .95); color: #ffffff; border: 1.5px solid #ffffff; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 800; white-space: nowrap; box-shadow: 0 4px 12px rgba(2, 132, 199, .38); }
 
@@ -634,3 +634,53 @@ html, body { position: fixed; inset: 0; width: 100%; height: 100%; background: #
 @keyframes xm-tag-pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,217,77,.75)}50%{box-shadow:0 0 0 9px rgba(255,217,77,0)}}
 .pin3d{transition:opacity .25s}
 .pin3d.pin-occluded{opacity:.36;filter:grayscale(.45)}
+
+/* ===== 2026-12-18 试玩评审 P0/P1：看得清、点得到、单主线 ===== */
+/* 气泡整个可点（圆点+文字），可点区至少 44px；广告牌防挡仍由点击守卫优先判定 */
+.pin3d{pointer-events:auto!important;min-width:44px;min-height:44px;padding:4px 2px;justify-content:flex-start;z-index:5}
+.pin3d-dot{pointer-events:none;width:30px;height:30px;font-size:15px;flex:0 0 auto}
+.pin3d-label{pointer-events:none;font-size:10.5px;padding:2px 8px;line-height:1.35}
+.pin3d.pin-tourist{z-index:3}
+.pin3d.pin-tourist .pin3d-dot{width:26px;height:26px;font-size:13px}
+.pin3d.scene-game{z-index:4}
+.pin3d.scene-game .pin3d-dot{width:28px;height:28px}
+.pin3d.pin-district{z-index:6}
+.pin3d.main,.pin3d.tut-highlight{z-index:9!important}
+.pin3d.locked{opacity:.82}
+/* 引导进行中：非主线气泡降噪，旅游/场景标签收起，主线目标最上层一个箭头 */
+body.ui-tutorial-active .goalbar{display:none!important}
+body.ui-tutorial-active .pin3d:not(.tut-highlight){opacity:.55}
+body.ui-tutorial-active .pin3d.pin-tourist:not(.tut-highlight) .pin3d-label,
+body.ui-tutorial-active .pin3d.scene-game:not(.tut-highlight) .pin3d-label{display:none}
+body.ui-tutorial-active .pin3d.tut-highlight{opacity:1}
+/* 顶部功能胶囊：全尺寸单行横滑不截断，可点高 44px */
+.feature-pills{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.feature-pills::-webkit-scrollbar{display:none}
+.fpill{flex:0 0 auto;min-height:44px;padding:8px 13px}
+.topbar .stat{min-height:40px}
+.map-fab-row{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;max-width:min(92vw,560px)}
+.map-fab-row::-webkit-scrollbar{display:none}
+.recenter-btn{flex:0 0 auto;min-height:44px;padding:8px 12px}
+.recenter-btn.icon-fab{width:44px;height:44px}
+.bottomnav button{min-height:48px}
+.item-btn{min-height:44px;padding:10px 16px}
+/* 面板明确关闭按钮 */
+#sheet{position:relative}
+.sheet-close{position:sticky;top:0;float:right;z-index:3;width:44px;height:44px;margin:-4px -6px 4px 8px;border-radius:50%;border:1.5px solid #cbd5e1;background:#fff;color:#0f172a;font-size:17px;font-weight:900;cursor:pointer;box-shadow:0 4px 12px rgba(15,23,42,.14)}
+.sheet-close:active{transform:scale(.94)}
+/* 送外卖距离与里程碑进度 */
+.mg-distance{font-size:15px;font-weight:900;color:#15803d;background:#dcfce7;padding:5px 14px;border-radius:999px;margin-bottom:12px}
+.ms-bar{height:6px;border-radius:9px;background:#e2e8f0;overflow:hidden;margin-top:6px}
+.ms-bar i{display:block;height:100%;background:linear-gradient(90deg,#ff8a3c,#ffc978);border-radius:9px}
+@media (max-width:600px) and (orientation:portrait){
+  .fpill{min-height:44px;padding:8px 11px}
+  .recenter-btn.icon-fab{width:44px;height:44px}
+  .map-fab-row{bottom:calc(64px + env(safe-area-inset-bottom,0px))}
+  #tutorial-card{bottom:calc(116px + env(safe-area-inset-bottom,0px))}
+}
+@media (orientation:landscape) and (min-width:600px){
+  .feature-pills{max-width:46vw}
+  .fpill{min-height:44px}
+  .recenter-btn.icon-fab{width:44px;height:44px}
+  .goalbar{max-width:300px}
+}
