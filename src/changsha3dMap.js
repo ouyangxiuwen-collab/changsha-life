@@ -851,7 +851,7 @@ export class ChangshaLowPolyWorld {
             const ix = Math.min(0.10, bw * 0.06), iz = Math.min(0.10, bd * 0.06);
             const box = { minX: minX + ix, maxX: maxX - ix, minY: 0, maxY: y1, minZ: minZ + iz, maxZ: maxZ - iz };
             this._pinOccluders.push(box);
-            if (y1 > 3.5 && Math.hypot(cx - 5.6, cz - 12.8) < 34) this._christmasOccluders.push(box);
+            if (y1 > 3.5 && Math.hypot(cx - 15.5, cz - 19.5) < 34) this._christmasOccluders.push(box);
           }
 
           // 逐栋色差：真实航拍里每栋楼的明度/冷暖都不同，打破整齐划一的渲染感
@@ -2090,7 +2090,7 @@ export class ChangshaLowPolyWorld {
   // ---- 巨型圣诞树（IFS国金楼下，2026-12-18定址；高38超双塔32，留言球走服务端）----
   buildChristmasTree() {
     const site = 'ifs';
-    const S = { x: 5.6, z: 12.8, label: 'IFS 国金楼下' }; // 裙楼巨幕西南微调，避开巨幕正前方与双塔
+    const S = { x: 15.5, z: 19.5, label: 'IFS 国金楼下' }; // IFS南边空地，不挡双塔与巨幕（2026-12-18用户定址）
     const H = 38.0; // 比 IFS 双塔(32)更高一截，星尖超塔顶（用户要求再大一点）
     const g = new THREE.Group();
     g.position.set(S.x, 0, S.z);

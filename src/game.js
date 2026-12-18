@@ -1,6 +1,6 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218j';
-import { MultiplayerClient } from './multiplayer.js?v=20261218j';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218k';
+import { MultiplayerClient } from './multiplayer.js?v=20261218k';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
 
@@ -858,24 +858,39 @@ function buildPinsOverlay() {
   world3d.updateDistrictVisuals(S.unlocked);
 }
 
-// 🏫 长雅中学（地图最北边）：介绍 + 每日打卡
+// 🏫 长雅中学（地图最北边）：介绍 + 每日问答打卡
 function openChangyaSheet() {
   const today = new Date().toDateString();
   const done = S.changyaStamp === today;
   openSheet(`
     <div class="sheet-title">🏫 长雅中学</div>
     <div class="speech">长沙市长雅中学，2013年由百年雅礼与开福区合作创办的公办初级中学，真实校园在开福区北辰三角洲、浏阳河与湘江交汇处。游戏里把它安放在地图最北边：红褐砖教学楼、弧形连廊、校门黑底金字竖牌，都是照真实校园外形程序化重绘的。校训「公勤诚朴」，为学生终身发展奠基。</div>
-    <div class="btn-col">
-      <button class="btn-big" id="cy-stamp" ${done ? 'disabled' : ''}>${done ? '✅ 今日已打卡，明天再来' : '📸 校园打卡（心情+10）'}</button>
+    ${done ? `<div class="btn-col">
+      <button class="btn-big" disabled>✅ 今日已打卡，明天再来</button>
       <button class="btn-ghost" id="cy-close">逛逛校园</button>
-    </div>`, body => {
+    </div>` : `
+    <div class="speech" style="margin-top:10px">📝 <b>打卡问答：最厉害的数学老师是谁？</b><br>答对打卡成功，心情+10（每日一次）。</div>
+    <input id="cy-answer" class="name-input" maxlength="12" placeholder="输入老师的名字" style="margin:12px 0" />
+    <div class="btn-col">
+      <button class="btn-big" id="cy-stamp">✏️ 提交答案打卡</button>
+      <button class="btn-ghost" id="cy-close">逛逛校园</button>
+    </div>`}`, body => {
     const b = body.querySelector('#cy-stamp');
-    if (b && !done) b.onclick = () => {
-      S.changyaStamp = today;
-      S.mood = Math.min(100, (S.mood ?? 85) + 10);
-      save(); refresh(); openChangyaSheet();
-      toast('🏫 长雅中学打卡成功，心情+10');
+    const input = body.querySelector('#cy-answer');
+    const submit = () => {
+      const ans = (input?.value || '').replace(/[\s　]/g, '');
+      if (ans === '向老师' || ans === '向丽桦' || ans === '向丽桦老师') {
+        S.changyaStamp = today;
+        S.mood = Math.min(100, (S.mood ?? 85) + 10);
+        save(); refresh(); openChangyaSheet();
+        toast('🎉 答对啦！向老师最厉害！长雅中学打卡成功，心情+10');
+      } else {
+        toast('🤔 不对哦，再想想——最厉害的数学老师是谁？');
+        if (input) { input.focus(); input.select(); }
+      }
     };
+    if (b && !done) b.onclick = submit;
+    if (input) input.onkeydown = e => { if (e.key === 'Enter') submit(); };
     body.querySelector('#cy-close').onclick = closeSheet;
   });
 }
