@@ -488,3 +488,56 @@ html, body { position: fixed; inset: 0; width: 100%; height: 100%; background: #
 .coffee-emoji{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);font-size:44px;z-index:3}
 .pin3d.npc-qa .pin3d-dot{border-color:#d97706;background:#fff7e0;width:28px;height:28px;font-size:16px;animation:pulse 1.6s infinite}
 .pin3d.npc-qa .pin3d-label{background:#d97706;color:#fff;border-color:#d97706}
+
+/* ===== 2026-12-18 合并：电脑版开场页编辑式海报（置于文件末尾，覆盖 12-14 深墨站台卡开场样式；其余 HUD/引导/小游戏样式不变） ===== */
+/* 开场：真实 3D 城市作为主视觉，编辑式信息压在左下角。 */
+.intro-live { justify-content: stretch; align-items: stretch; padding: 0; overflow: hidden; background: linear-gradient(90deg, rgba(18,31,42,.56) 0%, rgba(18,31,42,.2) 42%, transparent 78%), linear-gradient(0deg, rgba(15,27,38,.72) 0%, rgba(15,27,38,.22) 42%, rgba(15,27,38,.22) 100%); pointer-events: none; color: #f4f2e9; }
+.intro-editorial { position: relative; display: flex; flex-direction: column; justify-content: space-between; width: 100%; height: 100%; padding: max(24px, env(safe-area-inset-top)) clamp(22px, 5vw, 76px) max(20px, env(safe-area-inset-bottom)); }
+.intro-masthead { display: flex; align-items: center; justify-content: space-between; gap: 16px; pointer-events: none; }
+.intro-brand { display: flex; align-items: center; gap: 11px; color: #f7f6ee; font-size: 12px; font-weight: 850; letter-spacing: 2.2px; text-shadow: 0 2px 18px rgba(10,20,28,.4); }
+.intro-brand-seal { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid rgba(248,246,232,.72); color: #f0d9b0; font-size: 17px; letter-spacing: 0; }
+.intro-brand small { display: block; margin-top: 3px; color: rgba(242,241,230,.72); font-size: 9px; font-weight: 600; letter-spacing: 1.2px; }
+.intro-live-status { padding: 8px 12px; border: 1px solid rgba(242,241,230,.34); border-radius: 999px; background: rgba(28,43,51,.28); color: #edf1e7; font-size: 10px; font-weight: 700; letter-spacing: .3px; backdrop-filter: blur(8px); }
+.intro-copy { width: min(100%, 670px); margin: auto 0 7vh; pointer-events: auto; }
+.intro-kicker { display: flex; align-items: center; gap: 11px; margin-bottom: 18px; color: #e5d7ba; font-size: 11px; font-weight: 800; letter-spacing: 2px; }
+.intro-kicker i { width: 3px; height: 3px; border-radius: 50%; background: #d69a67; }
+.intro-title { color: #f7f5ed; font-size: clamp(42px, 6.4vw, 82px); font-weight: 850; line-height: 1.04; letter-spacing: -.055em; text-shadow: 0 4px 28px rgba(12,21,29,.35); }
+.intro-title em { color: #e6bd8b; font-style: normal; }
+.intro-sub { max-width: 470px; margin: 17px 0 23px; color: rgba(244,243,234,.86); font-size: 14px; line-height: 1.8; letter-spacing: .3px; text-shadow: 0 2px 15px rgba(12,21,29,.35); }
+.intro-actions { display: flex; align-items: center; gap: 22px; }
+.btn-big.intro-enter { display: inline-flex; align-items: center; justify-content: space-between; gap: 28px; width: auto; min-width: 188px; padding: 14px 19px 14px 22px; border: 1px solid rgba(255,247,225,.72); border-radius: 3px; background: #d9a977; color: #17252d; font-size: 14px; font-weight: 850; letter-spacing: .3px; box-shadow: 0 9px 28px rgba(13,24,31,.24); }
+.btn-big.intro-enter span { font-size: 18px; line-height: 1; }
+.intro-coordinates { color: rgba(242,241,230,.82); font-size: 10px; letter-spacing: 1px; }
+.intro-coordinates b { display: block; font-size: 11px; font-weight: 750; }
+.intro-coordinates small { display: block; margin-top: 4px; color: rgba(236,235,224,.6); font-size: 8px; letter-spacing: 1.8px; }
+.intro-footer { display: flex; justify-content: space-between; gap: 16px; padding-top: 11px; border-top: 1px solid rgba(239,238,224,.28); color: rgba(239,238,224,.68); font-size: 9px; letter-spacing: 1.1px; pointer-events: none; }
+.intro-enter:active { transform: translateY(1px) scale(.99); }
+@media (max-width: 600px) {
+  .intro-live { background: linear-gradient(180deg, rgba(19,31,42,.3) 0%, transparent 27%, rgba(17,29,39,.2) 48%, rgba(15,27,38,.84) 100%); }
+  .intro-editorial { padding: max(20px, env(safe-area-inset-top)) 22px max(16px, env(safe-area-inset-bottom)); }
+  .intro-brand { font-size: 10px; letter-spacing: 1.7px; }
+  .intro-brand-seal { width: 32px; height: 32px; }
+  .intro-live-status { max-width: 165px; padding: 7px 10px; font-size: 9px; text-align: center; }
+  .intro-copy { margin-bottom: 6vh; }
+  .intro-kicker { gap: 8px; margin-bottom: 14px; font-size: 9px; letter-spacing: 1.5px; }
+  .intro-title { font-size: clamp(42px, 12vw, 58px); }
+  .intro-sub { margin: 13px 0 19px; font-size: 12px; line-height: 1.7; }
+  .desktop-break { display: none; }
+  .intro-actions { gap: 15px; }
+  .btn-big.intro-enter { min-width: 160px; padding: 13px 15px 13px 17px; gap: 18px; font-size: 13px; }
+  .intro-coordinates { font-size: 9px; }
+  .intro-coordinates b { font-size: 10px; }
+  .intro-footer { font-size: 8px; letter-spacing: .7px; }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  .intro-editorial { padding-top: 12px; padding-bottom: 10px; }
+  .intro-brand-seal { width: 28px; height: 28px; }
+  .intro-copy { margin-bottom: 2vh; }
+  .intro-kicker { margin-bottom: 5px; }
+  .intro-title { font-size: clamp(32px, 7vh, 48px); }
+  .intro-sub { margin: 6px 0 8px; font-size: 11px; line-height: 1.45; }
+  .btn-big.intro-enter { min-width: 140px; padding: 9px 13px; }
+  .intro-footer { padding-top: 5px; }
+}
+/* 合并冲突修正：本地 .intro-title 曾用金色渐变字/宋体/大字距，海报版须复位 */
+.intro-title { font-family: inherit; background: none; -webkit-background-clip: initial; background-clip: initial; margin: 0; }

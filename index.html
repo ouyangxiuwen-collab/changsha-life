@@ -7,7 +7,7 @@
   <meta name="description" content="1:1 真实 3D 长沙五一广场多人联机沙盘：抽出身签、真人同屏逛老街、冲刺实时首富霸占全城巨幕！" />
   <meta property="og:title" content="长沙人生 · Changsha Life（3D 五一广场多人联机）" />
   <meta property="og:description" content="点开即玩 3D 真实长沙五一广场，和微信好友同屏逛潮宗街、油脂厂、太平老街，比拼实时首富榜！" />
-  <link rel="stylesheet" href="./game.css?v=20261213b" />
+  <link rel="stylesheet" href="./game.css?v=20261218a" />
   <script type="importmap">
     {
       "imports": {
@@ -19,21 +19,23 @@
 <body>
   <div id="phone">
 
-    <!-- 开场：透出实时 3D 长沙城，顶部地铁站牌 + 底部深墨站台卡 -->
+    <!-- 开场：对标 Lagos Life，直接透出实时 3D 明亮长沙城 + 底部纯白极简悬浮卡 -->
     <section id="screen-intro" class="screen active intro-live">
-      <div class="intro-sign">
-        <span class="sign-badge line1">1</span><span class="sign-badge line2">2</span>
-        <span class="sign-name">五一广场</span><span class="sign-en">WUYI SQUARE</span>
-      </div>
-      <div class="intro-pill-card">
-        <div class="metro-line" id="ui-online-intro">CHANGSHA LIFE · 真人实时联机</div>
-        <h1 class="intro-title">长沙人生</h1>
-        <div class="metro-announce">下一站 —— 五一广场</div>
-        <div class="route-strip" aria-hidden="true">
-          <span>潮宗街</span><i></i><span class="on">五一广场</span><i></i><span>黄兴铜像</span><i></i><span>杜甫江阁</span><i></i><span>油脂厂</span>
+      <div class="intro-editorial">
+        <header class="intro-masthead">
+          <div class="intro-brand"><span class="intro-brand-seal">湘</span><span>CHANGSHA LIFE<small>城市生活模拟器 · 01</small></span></div>
+          <div class="intro-live-status" id="ui-online-intro">实时长沙 · 正在连接</div>
+        </header>
+        <div class="intro-copy">
+          <div class="intro-kicker"><span>湘江以东</span><i></i><span>五一广场</span><i></i><span>真实街巷</span></div>
+          <h1 class="intro-title">把日子过在<br><em>长沙街头。</em></h1>
+          <p class="intro-sub">从五一广场出发，走进老街、江风和热闹夜色。<br class="desktop-break">你的长沙生活，现在开始。</p>
+          <div class="intro-actions">
+            <button class="btn-big intro-enter" id="btn-intro">踏入长沙 <span aria-hidden="true">↗</span></button>
+            <div class="intro-coordinates"><b>28°11′N&nbsp; 112°58′E</b><small>CHANGSHA · HUNAN · CN</small></div>
+          </div>
         </div>
-        <p class="intro-sub">终身只抽一次出身签 · 在 1:1 真实长沙城里打工、买房、冲首富榜</p>
-        <button class="btn-big" id="btn-intro">进城抽出身签 →</button>
+        <div class="intro-footer"><span>沿街而行，故事自有方向</span><span>OPEN CITY · EST. 2026</span></div>
       </div>
     </section>
 
@@ -158,6 +160,6 @@
     <div id="fx"></div>
   </div>
 
-  <script type="module" src="./src/game.js?v=20261213d"></script>
+  <script type="module" src="./src/game.js?v=20261218a"></script>
 </body>
 </html>
