@@ -747,6 +747,13 @@ export class ChangshaLowPolyWorld {
               pushBox(mechBucket, cx + ox * 0.6, y1 + mh, cz + oz * 0.6, mw * 0.55, 0.34, md * 0.55,
                 [mechCol[0] * 0.94, mechCol[1] * 0.94, mechCol[2] * 0.94]);
             }
+            // 2026-12-18 合并电脑版屋顶细节：高层/大体量楼加深色检修面（并入合批 mechBucket，不新增绘制对象）
+            if (safeH >= 6.0 && minDim >= 1.3) {
+              pushBox(mechBucket,
+                cx - ox * 0.8 - mw * 0.18, y1 + 0.02, cz - oz * 0.8 - md * 0.18,
+                Math.min(mw * 0.46, 0.58), 0.07, Math.min(md * 0.35, 0.42),
+                [0.32, 0.38, 0.40]);
+            }
             const acN = minDim > 2.2 ? 3 : minDim > 1.4 ? 2 : 1;
             for (let k = 0; k < acN; k++) {
               const hA = Math.abs(Math.sin(cx * (91 + k * 37) + cz * (57 + k * 71)) * 12543.2) % 1;
@@ -1113,13 +1120,24 @@ export class ChangshaLowPolyWorld {
 
   // 1. 1:1 真实地理方位地形（Sydney Atlas 建筑沙盘配色：雾蓝湘江 + 米白城市基底 + 淡橄榄绿洲岛山体）
   buildTerrainAndWater() {
-    this.waterTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 256;
-      const g = c.getContext('2d'); g.fillStyle = '#4a7a96'; g.fillRect(0, 0, 256, 256);
+    // 2026-12-18 合并电脑版水面：青灰底色 #5e91a2 + 椭圆涟漪弧（保留本地昼/夕/夜水色与高反射，不套旧版 roughness 0.42）
+    this.waterTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 512;
+      const g = c.getContext('2d'); g.fillStyle = '#5e91a2'; g.fillRect(0, 0, 512, 512);
+      let wSeed = 46821;
+      const wRand = () => { wSeed = (wSeed * 16807) % 2147483647; return wSeed / 2147483647; };
+      for (let i = 0; i < 190; i++) {
+        const x = wRand() * 512, y = wRand() * 512;
+        g.beginPath();
+        g.ellipse(x, y, 8 + wRand() * 30, 1 + wRand() * 2.2, -0.18, 0, Math.PI * (0.55 + wRand() * 0.9));
+        g.strokeStyle = wRand() > 0.52 ? 'rgba(226,239,231,0.11)' : 'rgba(28,67,79,0.10)';
+        g.lineWidth = 1 + wRand() * 2;
+        g.stroke();
+      }
       for (let i = 0; i < 240; i++) {
-        g.strokeStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.10)' : 'rgba(20,48,66,0.12)';
+        g.strokeStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(20,48,66,0.10)';
         g.lineWidth = 1 + Math.random() * 2;
-        const y = Math.random() * 256, x = Math.random() * 256, len = 18 + Math.random() * 60;
-        g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + len / 2, y + 3 - Math.random() * 6, x + len, y); g.stroke();
+        const y = Math.random() * 512, x = Math.random() * 512, len = 36 + Math.random() * 120;
+        g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + len / 2, y + 6 - Math.random() * 12, x + len, y); g.stroke();
       }
       const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
       t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(10, 8);
@@ -1143,13 +1161,27 @@ export class ChangshaLowPolyWorld {
     this.scene.add(riverLabel);
 
     // 东岸：西缘沿真实弯曲岸线挤出的陆地（深灰沥青/石板底色，压暗地面衬托建筑与树冠）
+    // 2026-12-18 合并电脑版地面：灰暖铺装（底色由冷灰 #7c8380 向电脑版 #99958b 靠拢取 #86837b，保留本地压暗衬托建筑）+ 细颗粒/低对比石面斑块，弱化规则网格
     const groundTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 512;
-      const g = c.getContext('2d'); g.fillStyle = '#7c8380'; g.fillRect(0,0,512,512);
-      for (let i = 0; i < 90; i++) { g.fillStyle = Math.random()>0.5?'rgba(52,58,56,0.10)':'rgba(168,172,164,0.08)';
+      const g = c.getContext('2d'); g.fillStyle = '#86837b'; g.fillRect(0,0,512,512);
+      let gSeed = 73129;
+      const gRand = () => { gSeed = (gSeed * 16807) % 2147483647; return gSeed / 2147483647; };
+      for (let i = 0; i < 90; i++) { g.fillStyle = Math.random()>0.5?'rgba(52,50,44,0.10)':'rgba(190,182,164,0.08)';
         g.beginPath(); g.ellipse(Math.random()*512, Math.random()*512, 24+Math.random()*90, 14+Math.random()*50, Math.random()*3, 0, 7); g.fill(); }
-      for (let i = 0; i < 6000; i++) { g.fillStyle = Math.random()>0.5?'rgba(0,0,0,0.035)':'rgba(255,255,255,0.022)';
-        g.fillRect(Math.random()*512, Math.random()*512, 1.8, 1.8); }
-      g.strokeStyle = 'rgba(48,54,52,0.22)'; g.lineWidth = 1.6;
+      for (let i = 0; i < 5200; i++) {
+        g.fillStyle = gRand() > 0.5 ? 'rgba(246,239,223,0.08)' : 'rgba(42,39,34,0.10)';
+        g.fillRect(gRand() * 512, gRand() * 512, 1 + gRand() * 2, 1 + gRand() * 2);
+      }
+      for (let i = 0; i < 260; i++) {
+        const px = gRand() * 512, py = gRand() * 512, pw = 12 + gRand() * 34, ph = 5 + gRand() * 18;
+        g.fillStyle = gRand() > 0.5 ? 'rgba(227,220,205,0.035)' : 'rgba(50,47,41,0.035)';
+        g.fillRect(px, py, pw, ph);
+        if (i % 2 === 0) {
+          g.strokeStyle = 'rgba(44,42,37,0.075)'; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(px, py + ph); g.lineTo(px + pw * 0.72, py + ph); g.stroke();
+        }
+      }
+      g.strokeStyle = 'rgba(48,46,40,0.10)'; g.lineWidth = 1.2;
       for (let i = 0; i <= 512; i += 64) {
         g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 512); g.stroke();
         g.beginPath(); g.moveTo(0, i); g.lineTo(512, i); g.stroke();
@@ -1185,13 +1217,13 @@ export class ChangshaLowPolyWorld {
       this.scene.add(m);
       return m;
     };
-    ribbon(-1.5, 0.1, -0.44, 0.12, new THREE.MeshStandardMaterial({ color: 0x8d8a80, roughness: 0.9, side: THREE.DoubleSide }));
+    ribbon(-1.5, 0.1, -0.44, 0.12, new THREE.MeshStandardMaterial({ color: 0x96948a, roughness: 0.9, side: THREE.DoubleSide }));
     ribbon(0.1, 1.9, 0.135, 0.135, new THREE.MeshStandardMaterial({ color: 0x4d5f4a, roughness: 0.95, side: THREE.DoubleSide }));
     this.shoreLampMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
     ribbon(-0.12, 0.06, 0.16, 0.16, this.shoreLampMat);
 
     // 西岸：河西岳麓山陆地
-    const westLand = new THREE.Mesh(new THREE.BoxGeometry(56, 1.2, 150), new THREE.MeshStandardMaterial({ color: 0x5c7050, roughness: 0.96 }));
+    const westLand = new THREE.Mesh(new THREE.BoxGeometry(56, 1.2, 150), new THREE.MeshStandardMaterial({ color: 0x6b7f5e, roughness: 0.96 }));
     westLand.position.set(-88, -0.5, 10); westLand.receiveShadow = true;
     this.scene.add(westLand);
 
