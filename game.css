@@ -620,3 +620,9 @@ html, body { position: fixed; inset: 0; width: 100%; height: 100%; background: #
 
   #toasts { top: 150px; }
 }
+
+/* 气泡防挡广告牌：标签穿透点击，只有点阵图标可点，命中面积最小化 */
+.pin3d{pointer-events:none!important}
+.pin3d-dot{pointer-events:auto}
+.pin3d-label{pointer-events:none}
+.pin3d.remote-player{pointer-events:auto}
