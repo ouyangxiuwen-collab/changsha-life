@@ -6,3 +6,4 @@ blender-v3/
 assets/models/blend/
 
 minigame/project.private.config.json
+server/gm_token.txt
