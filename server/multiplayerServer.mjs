@@ -56,6 +56,15 @@ const DEFAULT_STATE = {
     { id: 'bb_jiefangxi', name: '湘江南岸观江屏', tag: '📣 游戏内包屏', text: '150 游戏币即可包下这块屏 · 长沙人生', gold: false, owner: '系统' }
   ],
   seaPlots: {},
+  christmasBalls: [ // IFS巨型圣诞树留言球（示例种子，玩家挂球追加，world_state持久化）
+    { id: 'seed_1', slot: 0, name: '长沙市民', text: '长沙圣诞快乐🎄', color: 0, seed: true, at: 0 },
+    { id: 'seed_2', slot: 1, name: '五一广场', text: 'IFS楼下集合！', color: 1, seed: true, at: 0 },
+    { id: 'seed_3', slot: 2, name: '长沙市民', text: '愿家人平安健康', color: 2, seed: true, at: 0 },
+    { id: 'seed_4', slot: 3, name: '解放西', text: '明年一起跨年', color: 3, seed: true, at: 0 },
+    { id: 'seed_5', slot: 4, name: '长沙市民', text: '挂个球许个愿', color: 4, seed: true, at: 0 },
+    { id: 'seed_6', slot: 5, name: '湘江边', text: '新年暴富💰', color: 5, seed: true, at: 0 }
+  ],
+  christmasNextSlot: 6,
   gmNames: [], // GM账号昵称：不计入首富排名
   richLedger: {
     npc_1: { id: 'npc_1', name: 'IFS 拆迁王哥', badge: '👑 五一拆迁户', netWorth: 12800, isNpc: true },
@@ -71,6 +80,8 @@ try {
     const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     if (saved && Array.isArray(saved.billboards)) worldState.billboards = saved.billboards;
     if (saved && saved.seaPlots) worldState.seaPlots = saved.seaPlots;
+    if (saved && Array.isArray(saved.christmasBalls)) worldState.christmasBalls = saved.christmasBalls.filter(b => b && b.id && b.text).slice(0, 320);
+    if (saved && Number.isInteger(saved.christmasNextSlot)) worldState.christmasNextSlot = saved.christmasNextSlot;
     if (saved && Array.isArray(saved.gmNames)) worldState.gmNames = saved.gmNames;
     if (saved && typeof saved.lotteryPool === 'number') worldState.lotteryPool = saved.lotteryPool;
     if (saved && saved.richLedger) worldState.richLedger = { ...DEFAULT_STATE.richLedger, ...saved.richLedger };
@@ -173,6 +184,8 @@ const LOTTERY = { price: 20, dailyLimit: 10, poolSeed: 88888, poolPerTicket: 4,
     [0, 50], [10, 25], [20, 15], [50, 7], [100, 2.5], [500, 0.495], ['jackpot', 0.005]
   ] };
 if (typeof worldState.lotteryPool !== 'number') worldState.lotteryPool = LOTTERY.poolSeed;
+if (!Array.isArray(worldState.christmasBalls)) worldState.christmasBalls = structuredClone(DEFAULT_STATE.christmasBalls);
+if (!Number.isInteger(worldState.christmasNextSlot)) worldState.christmasNextSlot = worldState.christmasBalls.length;
 const MAX_NETWORTH = 999999;
 function validateNetWorth(client, claimed) {
   const now = Date.now();
@@ -290,6 +303,7 @@ function handleMessage(client, raw) {
         seaPlots: worldState.seaPlots,
         richBoard: getRichBoard(),
         lotteryPool: worldState.lotteryPool,
+        christmasBalls: worldState.christmasBalls,
         nextCityEventAt
       });
       broadcast({ type: 'player_join', player: p, onlineCount: clients.size }, client.id);
@@ -376,6 +390,41 @@ function handleMessage(client, raw) {
     if (!EMOTE_IDS.has(msg.emote)) return; // 只接受白名单预设动作
     if (ugcRateLimited(client, 'emote')) return;
     broadcast({ type: 'emote', fromId: client.id, fromName: client.player.name, emote: msg.emote });
+    return;
+  }
+
+  if (msg.type === 'christmas_list') { // 未进城也可先看留言球
+    sendWs(client, { type: 'christmas_balls_update', christmasBalls: worldState.christmasBalls });
+    return;
+  }
+  if (msg.type === 'christmas_hang' && client.player) {
+    const text = sanitizeText(msg.text, 40);
+    if (!text) { sendWs(client, { type: 'christmas_result', ok: false, reason: 'empty' }); return; }
+    const chk = checkText(text); // 留言服务端敏感词拦截
+    if (!chk.ok) { logContentHit(client, 'christmas', chk.category, text); sendWs(client, { type: 'christmas_result', ok: false, reason: 'content' }); return; }
+    if (ugcRateLimited(client, 'christmas')) { sendWs(client, { type: 'christmas_result', ok: false, reason: 'cooldown' }); return; }
+    const day = new Date().toDateString();
+    const todayCount = worldState.christmasBalls.filter(b => !b.seed && b.name === client.player.name && b.day === day).length;
+    if (todayCount >= 3 && !client.isGm) { sendWs(client, { type: 'christmas_result', ok: false, reason: 'daily_limit', remaining: 0 }); return; }
+    if (worldState.christmasBalls.length >= 320) { sendWs(client, { type: 'christmas_result', ok: false, reason: 'full' }); return; }
+    const slot = worldState.christmasNextSlot++;
+    const ball = { id: `ball_${Date.now().toString(36)}_${slot}`, slot, name: client.player.name, text, color: slot % 6, day, at: Date.now() };
+    worldState.christmasBalls.push(ball);
+    scheduleSave();
+    broadcast({ type: 'christmas_balls_update', christmasBalls: worldState.christmasBalls });
+    broadcast({ type: 'radio', fromId: client.id, fromName: client.player.name, text: `🎄 ${client.player.name} 在IFS圣诞树挂了留言球：“${text}”` });
+    sendWs(client, { type: 'christmas_result', ok: true, ball, remaining: Math.max(0, 3 - todayCount - 1) });
+    return;
+  }
+  if (msg.type === 'gm_delete_christmas') {
+    if (!gmTokenOk(client, msg.token)) { sendWs(client, { type: 'gm_result', action: 'christmas_delete', ok: false, reason: 'bad_token' }); return; }
+    client.isGm = true;
+    const idx = worldState.christmasBalls.findIndex(b => b.id === msg.id);
+    if (idx < 0) { sendWs(client, { type: 'gm_result', action: 'christmas_delete', ok: false, reason: 'not_found' }); return; }
+    worldState.christmasBalls.splice(idx, 1);
+    scheduleSave();
+    broadcast({ type: 'christmas_balls_update', christmasBalls: worldState.christmasBalls });
+    sendWs(client, { type: 'gm_result', action: 'christmas_delete', ok: true });
     return;
   }
 
