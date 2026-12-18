@@ -1,5 +1,5 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218c';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218d';
 import { MultiplayerClient } from './multiplayer.js?v=20261213d';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
@@ -1432,18 +1432,25 @@ function openHouseSheet() {
 
 function openBillboardSheet(bb) {
   tutEvent('rich-open');
+  const isGm = typeof gmAuthed !== 'undefined' && gmAuthed && !!gmToken();
   openSheet(`
     <div class="sheet-title">📢 ${esc(bb.name)}</div>
     <div class="speech"><b>当前 3D 巨幕播放：</b><br>${esc(bb.text)}</div>
     <input id="bb-input" class="name-input" maxlength="24" placeholder="输入你想投到 3D 巨幕的话（24字内）" style="margin-bottom:12px" />
     <div class="btn-col">
-      <button class="btn-big" id="bb-buy" ${S.money < 150 ? 'disabled' : ''}>150 游戏币包下这块 3D 巨幕</button>
+      <button class="btn-big" id="bb-buy" ${!isGm && S.money < 150 ? 'disabled' : ''}>${isGm ? '🛠️ GM 免费投放这块巨幕' : '150 游戏币包下这块 3D 巨幕'}</button>
       <button class="btn-ghost" id="bb-biz">💼 游戏内品牌合作（演示入口）</button>
     </div>`,
     body => {
       body.querySelector('#bb-buy').onclick = () => {
         const val = (body.querySelector('#bb-input').value || '').trim();
         if (!val) return toast('先写一句你想上大屏的话吧！');
+        if (isGm) {
+          if (!gmSend({ type: 'gm_billboard', id: bb.id, text: val })) return toast('⚠️ 未连接服务器，GM 投放需联网校验');
+          bb.text = val; bb.tag = '🔥 GM包屏';
+          toast('🛠️ GM 已免费投放，巨幕+气艇横幅同步更新');
+          closeSheet(); return;
+        }
         if (bb.id === 'bb_wuyi' || bb.id === 'bb_ifs') return toast('👑 这块是首富专属巨幕，登顶首富榜自动霸屏，不能购买');
         serverPurchase('billboard', 150,
           () => mp.sendBillboard(bb.id, val, S.money),
@@ -2966,8 +2973,14 @@ function openGmPanel() {
       <button class="btn-ghost" id="gm-equip">🚀 装备拉满（电驴+江景房+满状态）</button>
       <input id="gm-bcast-text" maxlength="60" placeholder="全城广播内容" style="padding:10px;border-radius:10px;border:1px solid #ddd">
       <button class="btn-big" id="gm-bcast">📣 全城广播</button>
-      <input id="gm-bb-text" maxlength="28" placeholder="包屏+气艇横幅文案" style="padding:10px;border-radius:10px;border:1px solid #ddd">
-      <button class="btn-big" id="gm-bb">📺 免费包屏+气艇横幅</button>
+      <select id="gm-bb-target" style="padding:10px;border-radius:10px;border:1px solid #ddd">
+        <option value="bb_wuyi">五一广场十字路口巨幕</option>
+        <option value="bb_ifs">IFS 转角 3D 巨幕</option>
+        <option value="bb_jiefangxi">解放西屏</option>
+        <option value="bb_pozi">坡子街屏</option>
+      </select>
+      <input id="gm-bb-text" maxlength="28" placeholder="包屏文案（气艇横幅同步）" style="padding:10px;border-radius:10px;border:1px solid #ddd">
+      <button class="btn-big" id="gm-bb">📺 GM 免费投放+气艇横幅同步</button>
       <button class="btn-ghost" id="gm-clear-lottery">🎟️ 清彩票每日限购</button>
       <button class="btn-ghost" id="gm-logout">退出 GM（清除本机令牌）</button>
     </div>`, body => {
@@ -2993,7 +3006,7 @@ function openGmPanel() {
     body.querySelector('#gm-bb').onclick = () => {
       const text = body.querySelector('#gm-bb-text').value.trim();
       if (!text) return toast('先填包屏文案');
-      if (!gmSend({ type: 'gm_billboard', id: 'bb_jiefangxi', text })) toast('⚠️ 未连接服务器');
+      if (!gmSend({ type: 'gm_billboard', id: body.querySelector('#gm-bb-target').value, text })) toast('⚠️ 未连接服务器');
     };
     body.querySelector('#gm-clear-lottery').onclick = () => {
       if (!gmSend({ type: 'gm_clear_lottery' })) toast('⚠️ 未连接服务器');
