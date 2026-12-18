@@ -393,7 +393,8 @@ function handleMessage(client, raw) {
     if (!bb || !text) return;
     const chk = checkText(text);
     if (!chk.ok) { logContentHit(client, 'gm_billboard', chk.category, text); sendWs(client, { type: 'gm_result', action: 'billboard', ok: false, reason: 'content' }); return; }
-    bb.tag = '🔥 GM包屏'; // 气艇横幅认 🔥 标签同步显示
+    for (const o of worldState.billboards) if (o !== bb && (o.tag || '').includes('🔥')) o.tag = o.tag.replace('🔥', '📣');
+    bb.tag = '🔥 GM包屏'; // 气艇横幅认 🔥 标签同步显示（GM 为唯一 🔥，确保横幅同步 GM 文案）
     bb.text = text; bb.gold = true; bb.owner = 'GM';
     scheduleSave();
     broadcast({ type: 'billboards_update', billboards: worldState.billboards });
