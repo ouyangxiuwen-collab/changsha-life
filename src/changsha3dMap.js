@@ -951,6 +951,7 @@ export class ChangshaLowPolyWorld {
         console.info('[building-tiers]', JSON.stringify(tierCounts));
         // 建筑就位后：临街店招按真实临街边生成 + 全部道具落位校验
         this.buildStreetStorefronts(osm);
+        this.buildStreetDetail();
         this.auditPlacements();
 
         // 3. 将 17 处公园与 798 条真实弯曲道路用 2048×2048 圆角矢量抗锯齿绘制到地面贴图（彻底消灭弯道碎片与路口锯齿！）
@@ -2442,6 +2443,249 @@ export class ChangshaLowPolyWorld {
     zebra.renderOrder = 2;
     g.add(zebra);
     this.scene.add(g);
+  }
+
+
+  // 街道细节层（样板）：公交站/共享单车电动车停放/路边摊/行道树池/垃圾桶/补斑马线
+  // 全部合批实例化（盒/圆柱/圆锥/圆环/树冠/招牌面各一次绘制），不投实时阴影；泛称无真实品牌。
+  // OSM 建筑就位后生成，逐件用 placementClear 校验不进建筑；沿街轴线坐标与店招层一致，不动路网。
+  buildStreetDetail() {
+    if (this._streetDetailBuilt) return;
+    this._streetDetailBuilt = true;
+    let seed = 20261218;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const boxes = [], cyls = [], cones = [], rings = [], blobs = [], bins = [];
+    const busSigns = [], stallSigns = [[], [], [], []], zebras = [];
+    const occupied = []; // [x,z,r] 已占位，避免道具互相叠
+    const stats = { busStopPos: [], busStops: 0, bikes: 0, ebikes: 0, stalls: 0, trees: 0, bins: 0, zebraStripes: 0, rejected: 0 };
+    const rot = (ry, ox, oz) => [ox * Math.cos(ry) + oz * Math.sin(ry), -ox * Math.sin(ry) + oz * Math.cos(ry)];
+    // 局部坐标加件：ox 沿街方向、oz 朝街面方向（ry=0 时朝 +Z）
+    const box = (cx, cz, ry, ox, oy, oz, sx, sy, sz, color, rz = 0) => {
+      const [wx, wz] = rot(ry, ox, oz);
+      boxes.push({ x: cx + wx, y: oy, z: cz + wz, ry, rz, sx, sy, sz, color });
+    };
+    const cyl = (cx, cz, ry, ox, oy, oz, r, h, color, rz = 0, rx = 0) => {
+      const [wx, wz] = rot(ry, ox, oz);
+      cyls.push({ x: cx + wx, y: oy, z: cz + wz, ry, rz, rx, r, h, color });
+    };
+    // 落位：不进建筑（中心+两端校验）、不与已占位重叠；沿街方向试移位，实在不行放弃
+    const claim = (x, z, ry, halfLen, clearance, occupyR) => {
+      for (const shift of [0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1]) {
+        const [sx, sz] = rot(ry, shift, 0);
+        const px = x + sx, pz = z + sz;
+        const [ex, ez] = rot(ry, halfLen, 0);
+        if (!this.placementClear(px, pz, clearance)) continue;
+        if (!this.placementClear(px + ex, pz + ez, clearance * 0.7)) continue;
+        if (!this.placementClear(px - ex, pz - ez, clearance * 0.7)) continue;
+        if (occupied.some(([ox, oz, orr]) => Math.hypot(px - ox, pz - oz) < orr + occupyR)) continue;
+        occupied.push([px, pz, occupyR]);
+        return [px, pz];
+      }
+      stats.rejected++;
+      return null;
+    };
+
+    // ---- 公交站：候车亭（顶棚/玻璃背板/长椅）+ 站牌杆（泛称「公交站」）----
+    const busStop = (x, z, ry) => {
+      const p = claim(x, z, ry, 1.0, 0.08, 1.15);
+      if (!p) return;
+      const [cx, cz] = p;
+      box(cx, cz, ry, 0, 1.05, 0, 2.06, 0.05, 0.68, 0xe8e2d4);           // 顶棚白边
+      box(cx, cz, ry, 0, 1.12, 0, 2.0, 0.07, 0.62, 0x2e6f73);            // 顶棚（俯视读青色）
+      box(cx, cz, ry, 0, 0.55, -0.26, 1.9, 0.85, 0.04, 0x9fc4cc);        // 玻璃背板
+      box(cx, cz, ry, 0, 0.34, -0.12, 1.6, 0.07, 0.3, 0x8a6a4a);         // 长椅
+      cyl(cx, cz, ry, -0.92, 0.53, 0.18, 0.035, 1.06, 0x3a4046);
+      cyl(cx, cz, ry, 0.92, 0.53, 0.18, 0.035, 1.06, 0x3a4046);
+      cyl(cx, cz, ry, 1.28, 0.62, 0.1, 0.03, 1.24, 0x3a4046);            // 站牌杆
+      const [sx, sz] = rot(ry, 1.28, 0.1);
+      busSigns.push([cx + sx, 1.28, cz + sz, ry]);
+      bins.push([cx + rot(ry, -1.25, 0.15)[0], cz + rot(ry, -1.25, 0.15)[1]]);
+      stats.busStops++; stats.busStopPos.push([+cx.toFixed(1), +cz.toFixed(1)]);
+    };
+    // 五一大道两侧（车行道 z -9.3~-3.7，站台贴人行道边，不挡车流）
+    [-19, -9.5, 10.5, 20].forEach(x => busStop(x, -9.5, 0));
+    [-14, 6, 16.5].forEach(x => busStop(x, -3.5, Math.PI));
+    // 黄兴路北段（五一以北车行段两侧）
+    busStop(-0.85, -15, Math.PI / 2);
+    busStop(3.25, -19.5, -Math.PI / 2);
+
+    // ---- 共享单车 / 电动车停放点：成排停放，颜色泛称（青/黄/蓝/橙）----
+    const bike = (cx, cz, ry, color, electric) => {
+      const s = electric ? 1.18 : 1.0;
+      const wheel = (ox) => { const [wx, wz] = rot(ry, ox * s, 0); rings.push({ x: cx + wx, y: 0.15 * s, z: cz + wz, ry, r: 0.15 * s, color: 0x22262a }); };
+      wheel(-0.2); wheel(0.2);
+      box(cx, cz, ry, 0, 0.28 * s, 0, 0.44 * s, 0.08, 0.08, color, electric ? 0 : 0.18); // 车架斜梁
+      box(cx, cz, ry, -0.2 * s, 0.32 * s, 0, 0.3, 0.05, 0.14, color);                 // 后挡泥板（俯视读色）
+      box(cx, cz, ry, -0.16 * s, 0.38 * s, 0, 0.16, 0.05, 0.11, 0x2b2b2b);              // 车座
+      box(cx, cz, ry, 0.22 * s, 0.42 * s, 0, 0.05, 0.05, 0.3, 0x3a4046);                // 车把
+      if (electric) box(cx, cz, ry, -0.02, 0.2, 0, 0.34, 0.2, 0.16, color);              // 电动车身
+      else box(cx, cz, ry, 0.27, 0.3, 0, 0.13, 0.14, 0.2, 0x4a4f55);                    // 车筐
+    };
+    const bikeRow = (x, z, ry, n, color, electric = false) => {
+      const p = claim(x, z, ry, n * 0.16, 0.08, n * 0.17);
+      if (!p) return;
+      const [cx, cz] = p;
+      for (let i = 0; i < n; i++) {
+        const off = (i - (n - 1) / 2) * 0.32;
+        const [wx, wz] = rot(ry, off, (rnd() - 0.5) * 0.06);
+        bike(cx + wx, cz + wz, ry + Math.PI / 2 + (rnd() - 0.5) * 0.14, color, electric);
+        if (electric) stats.ebikes++; else stats.bikes++;
+      }
+    };
+    const bikeCols = [0x1fa8a0, 0xf2c230, 0x3a7bd5, 0xf2782c];
+    // 五一大道人行道边
+    bikeRow(-16.5, -9.8, 0, 8, bikeCols[0]); bikeRow(13.5, -9.8, 0, 7, bikeCols[1]);
+    bikeRow(-11, -3.2, 0, 7, bikeCols[2]); bikeRow(22.5, -3.2, 0, 6, bikeCols[0], true);
+    // 黄兴步行街两侧边缘（不堵街心）
+    bikeRow(-0.55, 7, Math.PI / 2, 7, bikeCols[1]); bikeRow(2.95, 12, Math.PI / 2, 6, bikeCols[0]);
+    bikeRow(-0.55, 24, Math.PI / 2, 6, bikeCols[3], true); bikeRow(2.95, 33, Math.PI / 2, 7, bikeCols[2]);
+    // 太平街 / 坡子街口
+    bikeRow(-14.45, 3.5, Math.PI / 2, 6, bikeCols[0]); bikeRow(-17.95, 11, Math.PI / 2, 6, bikeCols[1]);
+    bikeRow(-11.5, 25.15, 0, 7, bikeCols[2]); bikeRow(-17.5, 28.85, 0, 6, bikeCols[3], true);
+
+    // ---- 路边小摊：推车 + 遮阳伞 + 泛称招牌 + 货箱/圆凳 ----
+    const stallCols = [0xc23b2e, 0x1f7a6d, 0xe07b24, 0x2e5f8a];
+    const stall = (x, z, ry, kind) => {
+      const p = claim(x, z, ry, 0.55, 0.08, 0.72);
+      if (!p) return;
+      const [cx, cz] = p;
+      const col = stallCols[kind % 4];
+      box(cx, cz, ry, 0, 0.3, 0, 0.95, 0.5, 0.55, col);                  // 推车车身
+      box(cx, cz, ry, 0, 0.58, 0.02, 1.0, 0.06, 0.62, 0xf3ead8);         // 台面
+      box(cx, cz, ry, -0.25, 0.68, 0.05, 0.34, 0.14, 0.3, 0xd9c9a8);     // 货品堆
+      box(cx, cz, ry, 0.28, 0.66, -0.05, 0.26, 0.1, 0.26, 0xb8542e);
+      cyl(cx, cz, ry, 0, 0.85, -0.12, 0.03, 1.1, 0x5a4a38);              // 伞杆
+      const [ux, uz] = rot(ry, 0, -0.12);
+      cones.push({ x: cx + ux, y: 1.36, z: cz + uz, r: 0.66, h: 0.3, color: col }); // 遮阳伞
+      const [sx, sz] = rot(ry, 0, 0.31);
+      stallSigns[kind % 4].push([cx + sx, 0.34, cz + sz, ry]);
+      box(cx, cz, ry, 0.68, 0.16, 0.1, 0.3, 0.32, 0.3, 0x9a7b52);        // 货箱
+      cyl(cx, cz, ry, -0.62, 0.14, 0.42, 0.13, 0.28, 0x3f6d8e);          // 圆凳
+      cyl(cx, cz, ry, 0.1, 0.14, 0.62, 0.13, 0.28, 0xc25e3a);
+      stats.stalls++;
+    };
+    // 坡子街两侧交错（街心留行人通道）
+    for (let i = 0; i < 6; i++) stall(-18.6 + i * 2.3, i % 2 ? 28.75 : 25.25, i % 2 ? Math.PI : 0, i);
+    // 太平街两侧交错
+    for (let i = 0; i < 6; i++) stall(i % 2 ? -14.5 : -17.9, 0.5 + i * 2.5, i % 2 ? -Math.PI / 2 : Math.PI / 2, i + 1);
+    // 黄兴步行街边缘少量（避开屏带点击区与街心）
+    stall(-0.5, 18.5, Math.PI / 2, 2); stall(2.9, 27.5, -Math.PI / 2, 0); stall(-0.5, 37, Math.PI / 2, 3);
+
+    // ---- 行道树 + 树池：补齐五一/黄兴/坡子街（与路灯错位）----
+    const streetTree = (x, z) => {
+      const p = claim(x, z, 0, 0.3, 0.12, 0.55);
+      if (!p) return;
+      const [cx, cz] = p;
+      box(cx, cz, 0, 0, 0.14, 0, 0.72, 0.05, 0.72, 0xb9b2a4);            // 树池边框
+      box(cx, cz, 0, 0, 0.165, 0, 0.58, 0.03, 0.58, 0x4a3a2a);           // 树池土面
+      cyl(cx, cz, 0, 0, 0.62, 0, 0.07, 0.95, 0x6e5a48);
+      const s = 0.62 + rnd() * 0.26;
+      [[0, 1.5, 0, 0.78], [0.42, 1.26, 0.18, 0.55], [-0.4, 1.3, -0.16, 0.5]].forEach(([ox, oy, oz, bs]) =>
+        blobs.push({ x: cx + ox * s, y: oy * s, z: cz + oz * s, s: bs * s, hue: 0.29 + rnd() * 0.05, li: 0.07 + rnd() * 0.04 }));
+      stats.trees++;
+    };
+    for (let x = -21.6; x <= 25; x += 4.8) { streetTree(x, -9.55); streetTree(x + 2.4, -3.45); }
+    for (let z = -21.8; z <= 40; z += 4.4) { if (z > -11 && z < -2) continue; streetTree(-0.9, z); streetTree(3.3, z + 2.2); }
+    for (let x = -19.5; x <= -8; x += 3.6) { streetTree(x, 24.9); streetTree(x + 1.8, 29.1); }
+
+    // ---- 补斑马线：太平街×五一、太平街×坡子街路口（既有五一×黄兴不重复）----
+    const crossing = (cx, cz, ry, n = 6) => {
+      for (let i = 0; i < n; i++) {
+        const [wx, wz] = rot(ry, (i - (n - 1) / 2) * 0.95, 0);
+        zebras.push([cx + wx, cz + wz, ry]);
+        stats.zebraStripes++;
+      }
+    };
+    crossing(-16.2, -10.6, 0); crossing(-16.2, -2.4, 0);       // 太平街口跨五一大道
+    crossing(-16.2, 24.6, 0); crossing(-13.9, 27, Math.PI / 2); // 太平×坡子
+
+    // ---- 合批提交 ----
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    const commit = (list, geo, mat, apply) => {
+      if (!list.length) return null;
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((it, i) => { apply(it, i, mesh); });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.castShadow = false; mesh.receiveShadow = false;
+      this.scene.add(mesh);
+      return mesh;
+    };
+    const stdMat = () => new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.05 });
+    commit(boxes, new THREE.BoxGeometry(1, 1, 1), stdMat(), (b, i, mesh) => {
+      dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0, b.ry, b.rz || 0);
+      dummy.scale.set(b.sx, b.sy, b.sz); dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, col.setHex(b.color));
+    });
+    commit(cyls, new THREE.CylinderGeometry(1, 1, 1, 8), stdMat(), (c, i, mesh) => {
+      dummy.position.set(c.x, c.y, c.z); dummy.rotation.set(c.rx || 0, c.ry, c.rz || 0);
+      dummy.scale.set(c.r, c.h, c.r); dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, col.setHex(c.color));
+    });
+    commit(cones, new THREE.ConeGeometry(1, 1, 10), new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), (c, i, mesh) => {
+      dummy.position.set(c.x, c.y, c.z); dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(c.r, c.h, c.r); dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, col.setHex(c.color));
+    });
+    commit(rings, new THREE.TorusGeometry(1, 0.22, 6, 14), stdMat(), (r, i, mesh) => {
+      dummy.position.set(r.x, r.y, r.z); dummy.rotation.set(0, r.ry, 0);
+      dummy.scale.setScalar(r.r); dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, col.setHex(r.color));
+    });
+    commit(blobs, new THREE.IcosahedronGeometry(1, 1),
+      new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 }), (b, i, mesh) => {
+        dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0.3, b.x * 1.7, 0.2);
+        dummy.scale.set(b.s, b.s * 0.85, b.s); dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, col.setHSL(b.hue, 0.5, b.li));
+      });
+    // 垃圾桶（公交站旁）
+    commit(bins, new THREE.CylinderGeometry(0.16, 0.13, 0.42, 8), stdMat(), ([x, z], i, mesh) => {
+      dummy.position.set(x, 0.32, z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1);
+      dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, col.setHex(i % 2 ? 0x2e6f4e : 0x4a5560));
+      stats.bins++;
+    });
+    // 斑马线条
+    const zebraMesh = commit(zebras, new THREE.PlaneGeometry(0.5, 2.2),
+      new THREE.MeshBasicMaterial({ color: 0xe8e8e2, transparent: true, opacity: 0.7, depthWrite: false }),
+      ([x, z, ry], i, mesh) => {
+        dummy.position.set(x, 0.155, z); dummy.rotation.set(-Math.PI / 2, 0, ry);
+        dummy.scale.setScalar(1); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+      });
+    if (zebraMesh) zebraMesh.renderOrder = 2;
+    // 站牌 / 摊位招牌（canvas 泛称字面，俯视微倾可读）
+    const signTex = (word, bg, fg) => {
+      const c = document.createElement('canvas'); c.width = 256; c.height = 160;
+      const g = c.getContext('2d');
+      g.fillStyle = bg; g.fillRect(0, 0, 256, 160);
+      g.strokeStyle = fg; g.lineWidth = 6; g.strokeRect(8, 8, 240, 144);
+      g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = '900 62px "PingFang SC", "Microsoft YaHei", sans-serif';
+      g.fillText(word, 128, 70);
+      g.font = '700 30px sans-serif'; g.fillText('· · ·', 128, 128);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    commit(busSigns, new THREE.PlaneGeometry(0.52, 0.66),
+      new THREE.MeshBasicMaterial({ map: signTex('公交站', '#14508c', '#ffffff'), side: THREE.DoubleSide }),
+      ([x, y, z, ry], i, mesh) => {
+        dummy.position.set(x, y, z); dummy.rotation.set(0, ry, 0); dummy.rotateX(-0.3);
+        dummy.scale.setScalar(1); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+      });
+    ['糖油粑粑', '臭豆腐', '凉茶铺', '烤串摊'].forEach((word, k) => {
+      commit(stallSigns[k], new THREE.PlaneGeometry(0.8, 0.34),
+        new THREE.MeshBasicMaterial({ map: signTex(word, '#fff6e0', '#8a2a1a'), side: THREE.DoubleSide }),
+        ([x, y, z, ry], i, mesh) => {
+          dummy.position.set(x, y, z); dummy.rotation.set(0, ry, 0); dummy.rotateX(-0.35);
+          dummy.scale.setScalar(1); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+        });
+    });
+    stats.instances = boxes.length + cyls.length + cones.length + rings.length + blobs.length +
+      bins.length + zebras.length + busSigns.length + stallSigns.flat().length;
+    stats.drawCalls = 6 + (zebras.length ? 1 : 0) + 1 + stallSigns.filter(l => l.length).length;
+    this._streetDetailStats = stats;
+    console.info('[street-detail]', JSON.stringify(stats));
   }
 
   // 黄兴步行街/解放西/太平街霓虹招牌墙（程序化竖排招牌，黄昏起亮、夜里全开，对标步行街夜市摄影）

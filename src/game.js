@@ -1,5 +1,5 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218f';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218g';
 import { MultiplayerClient } from './multiplayer.js?v=20261213d';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
@@ -2989,7 +2989,7 @@ window.__gmOnResult = (msg) => {
     if (msg.ok) { if (intent === 'panel') { toast('🛠️ GM 已激活'); openGmPanel(); } }
     else { try { localStorage.removeItem(GM_TOKEN_KEY); } catch {} if (intent === 'panel') toast('🚫 GM 令牌错误'); }
     cbs.forEach(cb => { try { cb(!!msg.ok); } catch {} });
-  } else if (msg.ok) toast(msg.action === 'broadcast' ? '📣 全城广播已发送' : msg.action === 'lottery' ? '🎟️ 彩票每日限购已清除' : '📺 免费包屏+气艇横幅已生效');
+  } else if (msg.ok) toast(msg.action === 'broadcast' ? '📣 全城广播已发送' : msg.action === 'lottery' ? '🎟️ 彩票每日限购已清除' : msg.action === 'clear_billboard' ? '🧹 广告牌已清空恢复默认' : '📺 免费包屏+气艇横幅已生效');
   else toast(msg.reason === 'content' ? '🚫 内容含不合规词汇，已拦截' : '🚫 GM 令牌错误/被锁定，稍后再试');
 };
 function gmActivate(token) {
@@ -3018,6 +3018,7 @@ function openGmPanel() {
       </select>
       <input id="gm-bb-text" maxlength="28" placeholder="包屏文案（气艇横幅同步）" style="padding:10px;border-radius:10px;border:1px solid #ddd">
       <button class="btn-big" id="gm-bb">📺 GM 免费投放+气艇横幅同步</button>
+      <button class="btn-ghost" id="gm-bb-clear">🧹 清空所选广告牌（恢复默认）</button>
       <button class="btn-ghost" id="gm-clear-lottery">🎟️ 清彩票每日限购</button>
       <button class="btn-ghost" id="gm-logout">退出 GM（清除本机令牌）</button>
     </div>`, body => {
@@ -3044,6 +3045,10 @@ function openGmPanel() {
       const text = body.querySelector('#gm-bb-text').value.trim();
       if (!text) return toast('先填包屏文案');
       if (!gmSend({ type: 'gm_billboard', id: body.querySelector('#gm-bb-target').value, text })) toast('⚠️ 未连接服务器');
+    };
+    body.querySelector('#gm-bb-clear').onclick = () => {
+      const id = body.querySelector('#gm-bb-target').value;
+      if (!gmSend({ type: 'gm_clear_billboard', id })) toast('⚠️ 未连接服务器');
     };
     body.querySelector('#gm-clear-lottery').onclick = () => {
       if (!gmSend({ type: 'gm_clear_lottery' })) toast('⚠️ 未连接服务器');
