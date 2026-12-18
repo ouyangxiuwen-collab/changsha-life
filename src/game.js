@@ -1,6 +1,6 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218k';
-import { MultiplayerClient } from './multiplayer.js?v=20261218k';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218l';
+import { MultiplayerClient } from './multiplayer.js?v=20261218l';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
 
@@ -60,10 +60,21 @@ const STREET_ENCOUNTERS = [
   }
 ];
 
+function isBusyUi() {
+  const mg = $('minigame'), mask = $('sheet-mask');
+  return !!((mg && !mg.classList.contains('hidden')) || (mask && !mask.classList.contains('hidden')));
+}
+let encounterQueued = false;
 function maybeTriggerEncounter() {
   if (Math.random() > 0.30) return;
+  if (encounterQueued) return;
+  encounterQueued = true;
   const ev = STREET_ENCOUNTERS[Math.floor(Math.random() * STREET_ENCOUNTERS.length)];
-  setTimeout(() => {
+  const tryOpen = () => {
+    // 小游戏/结算/弹窗期间暂停活动弹窗，回地图空闲后再恢复
+    if (isBusyUi() || !$('screen-game').classList.contains('active')) { setTimeout(tryOpen, 900); return; }
+    encounterQueued = false;
+    sfx.pop();
     sfx.pop();
     openSheet(`
       <div class="sheet-title">✨ 街头奇遇 · ${ev.title}</div>
@@ -76,7 +87,8 @@ function maybeTriggerEncounter() {
         body.querySelector('#enc-a').onclick = () => { sfx.click(); closeSheet(); ev.a.fn(); };
         body.querySelector('#enc-b').onclick = () => { sfx.click(); closeSheet(); ev.b.fn(); };
       });
-  }, 550);
+  };
+  setTimeout(tryOpen, 1200);
 }
 
 function encodeSaveCode() {
@@ -524,7 +536,7 @@ function sanitizeSave(saved) {
   if (!out.seaPlots || typeof out.seaPlots !== 'object') out.seaPlots = {};
   if (!Array.isArray(out.richRivals) || !out.richRivals.length) out.richRivals = def().richRivals;
   const tut = (out.tutorial && typeof out.tutorial === 'object') ? out.tutorial : {};
-  out.tutorial = { step: num(tut.step, 0, 0, 6), done: !!tut.done, skipped: !!tut.skipped, rewarded: !!tut.rewarded };
+  out.tutorial = { step: num(tut.step, 0, 0, 5), done: !!tut.done, skipped: !!tut.skipped, rewarded: !!tut.rewarded };
   out.bizShops = (Array.isArray(out.bizShops) ? out.bizShops : []).slice(0, 12)
     .filter(sh => sh && typeof sh === 'object')
     .map(sh => ({ type: String(sh.type || 'stall'), loc: String(sh.loc || 'wuyi'), level: num(sh.level, 1, 1, 20), price: String(sh.price || 'normal'), stock: num(sh.stock, 0, 0, 99999) }));
@@ -656,6 +668,7 @@ function drainNeeds(energyCost) {
 }
 
 function spawnDanmaku(text, isMine = false) {
+  if (!isMine && (isBusyUi() || (typeof tutActive !== 'undefined' && tutActive))) return; // 引导/小游戏/结算期间不飘弹幕抢注意力
   const layer = $('radio-danmaku');
   if (!layer) return;
   const el = document.createElement('div');
@@ -724,7 +737,9 @@ function ensure3DWorld() {
 }
 
 // 气泡标记防挡：点气泡时若该位置实际命中广告牌/气艇，优先开广告面板不串任务
-function pinGuardBillboard(e) {
+function pinGuardBillboard(e, btn) {
+  // 主线/高亮气泡整块优先（点文字标签就是点它）；普通气泡盖住广告牌时仍让广告牌
+  if (btn && (btn.classList.contains('tut-highlight') || btn.classList.contains('main'))) return false;
   if (!world3d?.pickClickMeta) return false;
   const meta = world3d.pickClickMeta(e.clientX, e.clientY);
   if (meta?.type === 'christmas-tree') { openChristmasSheet(); return true; }
@@ -733,6 +748,30 @@ function pinGuardBillboard(e) {
   const bb = S.billboards.find(b => b.id === meta.id);
   if (bb) { openBillboardSheet(bb); return true; }
   return false;
+}
+// “飞过去”保底：镜头居中+适当缩小，目标气泡进可点安全区；仍进不来就直接打开对应面板
+function pinInSafeArea(pinId) {
+  const el = document.querySelector(`.pin3d[data-pin-id="${pinId}"]`);
+  const phone = $('phone')?.getBoundingClientRect();
+  if (!el || !phone) return false;
+  const r = el.getBoundingClientRect();
+  if (!r.width || el.style.visibility === 'hidden') return false;
+  const topSafe = phone.top + Math.min(220, phone.height * 0.30);
+  const botSafe = phone.bottom - Math.min(220, phone.height * 0.30);
+  return r.left >= phone.left + 8 && r.right <= phone.right - 8 && r.top >= topSafe && r.bottom <= botSafe;
+}
+function flyToPin(pinId, x, z, openFallback) {
+  if (!world3d) { if (openFallback) openFallback(); return; }
+  world3d.focusPoint(x, z);
+  world3d.desiredZoom = Math.max(world3d.desiredZoom || 0.96, 0.86); // 先缩小视野保证目标入画
+  setTimeout(() => {
+    if (pinInSafeArea(pinId)) return;
+    world3d.focusPoint(x, z);
+    world3d.desiredZoom = 1.12; // 再缩小居中
+    setTimeout(() => {
+      if (!pinInSafeArea(pinId) && openFallback && !isBusyUi()) openFallback();
+    }, 650);
+  }, 700);
 }
 function buildPinsOverlay() {
   if (!world3d) return;
@@ -745,7 +784,7 @@ function buildPinsOverlay() {
     const open = d.isHousing || S.unlocked.includes(d.id);
     const isMain = (d.id === 'wuyi' && S.step <= 1);
     const btn = document.createElement('button');
-    btn.className = `pin3d ${open ? '' : 'locked'} ${isMain ? 'main' : ''}`;
+    btn.className = `pin3d pin-district ${open ? '' : 'locked'} ${isMain ? 'main' : ''}`;
     btn.dataset.pinId = d.id;
     const label = d.isHousing
       ? (S.ownsHouse ? `🏠 ${S.name}的家` : '🏠 买房 ¥600')
@@ -754,7 +793,7 @@ function buildPinsOverlay() {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
-      if (pinGuardBillboard(e)) return;
+      if (pinGuardBillboard(e, btn)) return;
       $('swipe-hint').style.opacity = '0';
       world3d.movePlayerTo(d.x, d.z + 2.5);
       mp.sendMove(d.x, d.z + 2.5);
@@ -778,13 +817,13 @@ function buildPinsOverlay() {
   // 长雅中学（地图最北边，2026-12-18新增）：标记贴校门上方
   {
     const btn = document.createElement('button');
-    btn.className = 'pin3d';
+    btn.className = 'pin3d pin-district';
     btn.dataset.pinId = 'changya';
     btn.innerHTML = `<div class="pin3d-dot">🏫</div><div class="pin3d-label">长雅中学</div>`;
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
-      if (pinGuardBillboard(e)) return;
+      if (pinGuardBillboard(e, btn)) return;
       world3d.movePlayerTo(8, -50.5);
       mp.sendMove(8, -50.5);
       openChangyaSheet();
@@ -797,13 +836,13 @@ function buildPinsOverlay() {
   TOURIST_SPOTS.forEach(sp => {
     const stamped = S.stamps.includes(sp.id);
     const btn = document.createElement('button');
-    btn.className = `pin3d tourist ${stamped ? 'stamped' : ''}`;
+    btn.className = `pin3d pin-tourist ${stamped ? 'stamped' : ''}`;
     btn.dataset.pinId = sp.id;
     btn.innerHTML = `<div class="pin3d-dot">${stamped ? '✅' : sp.icon}</div><div class="pin3d-label">${stamped ? '已打卡·' : '📸 '}${sp.name}</div>`;
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
-      if (pinGuardBillboard(e)) return;
+      if (pinGuardBillboard(e, btn)) return;
       $('swipe-hint').style.opacity = '0';
       world3d.movePlayerTo(sp.x, sp.z + 2.2);
       mp.sendMove(sp.x, sp.z + 2.2);
@@ -816,7 +855,7 @@ function buildPinsOverlay() {
   // 🎭 场景小游戏点：对诗 / 摇骰子 / 画画（点气泡直接开玩）
   SCENE_GAMES.forEach(sg => {
     const d = DISTRICTS.find(x => x.id === sg.district);
-    if (!d) return;
+    if (!d || !S.unlocked.includes(d.id)) return; // 未解锁街区的专属小游戏不露气泡，避免与主线抢注意力
     const btn = document.createElement('button');
     btn.className = 'pin3d scene-game';
     btn.dataset.pinId = 'scene_' + sg.id;
@@ -824,7 +863,7 @@ function buildPinsOverlay() {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
-      if (pinGuardBillboard(e)) return;
+      if (pinGuardBillboard(e, btn)) return;
       $('swipe-hint').style.opacity = '0';
       world3d.movePlayerTo(d.x, d.z + 2.5);
       mp.sendMove(d.x, d.z + 2.5);
@@ -844,7 +883,7 @@ function buildPinsOverlay() {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
-      if (pinGuardBillboard(e)) return;
+      if (pinGuardBillboard(e, btn)) return;
       $('swipe-hint').style.opacity = '0';
       world3d.movePlayerTo(wuyiD.x - 3, wuyiD.z + 2.5);
       mp.sendMove(wuyiD.x - 3, wuyiD.z + 2.5);
@@ -956,7 +995,7 @@ function openPassportSheet() {
     body => body.querySelectorAll('.item-btn').forEach(b => b.onclick = () => {
       const sp = TOURIST_SPOTS.find(x => x.id === b.dataset.sp);
       closeSheet();
-      if (sp && world3d) world3d.focusPoint(sp.x, sp.z);
+      if (sp) flyToPin(sp.id, sp.x, sp.z, () => openTouristSpotSheet(sp));
     }));
 }
 
@@ -1078,6 +1117,22 @@ function updateLightingLabel() {
   if (btn) btn.textContent = map[S.lightingPref || 'auto'];
 }
 
+function nextRentText() {
+  if (!S.rent || S.ownsHouse) return '🏠 免租';
+  const now = new Date(); const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let add = (6 - d.getDay() + 7) % 7; if (add === 0) add = 7;
+  d.setDate(d.getDate() + add);
+  return `周六 ${d.getMonth() + 1}月${d.getDate()}日扣租 ¥${S.rent}`;
+}
+function milestonesHtml() {
+  const houseLv = S.houseLevel || (S.ownsHouse ? 1 : 0);
+  const shopCount = (S.bizShops || []).length + (S.shops || []).length;
+  const row = (icon, name, desc, pct) => `<div class="item-row"><div class="item-emoji">${icon}</div><div class="item-info"><div class="item-name">${name}</div><div class="item-desc">${desc}</div><div class="ms-bar"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></div></div></div>`;
+  return `<div class="sheet-title" style="font-size:15px;margin-top:12px">🎯 冲首富里程碑</div>` +
+    row('🧾', S.debt > 0 ? `还清负债 ¥${S.debt}` : '负债已还清', S.debt > 0 ? `现金 ¥${S.money}，每次可还 ¥${Math.min(100, S.debt)}` : '无债一身轻', S.debt > 0 ? Math.min(100, S.money / S.debt * 100) : 100) +
+    row('🏠', houseLv ? '已买房免租' : '买房 ¥600 起', houseLv ? `每周省房租 ¥${FATES[S.fateId || 'poor']?.rent || 260}` : `还差 ¥${Math.max(0, 600 - S.money)} · 买后每周省 ¥${S.rent || 260} · 下次交租：${nextRentText()}`, houseLv ? 100 : S.money / 600 * 100) +
+    row('🏪', shopCount ? `已开店 ${shopCount} 家` : '开店 ¥200 起', shopCount ? '挂机自动赚钱中' : `摆摊 ¥200 起，还差 ¥${Math.max(0, 200 - S.money)}`, shopCount ? 100 : S.money / 200 * 100);
+}
 function refresh() {
   syncTopRichBillboards();
   const rt = realTimeInfo();
@@ -1092,9 +1147,9 @@ function refresh() {
   $('ui-fate-badge').textContent = f.badge;
   $('ui-networth').textContent = `身价 ¥${worth}`;
   $('ui-clock').textContent = rt.isNightBonus ? `${rt.str} 🔥×1.3` : rt.str;
-  if ($('event-text') && currentEvent) $('event-text').textContent = currentEvent.text;
+  if ($('event-text') && currentEvent) $('event-text').textContent = `${currentEvent.text}（仅对应职业，约75秒轮换）`;
   const hLv = S.houseLevel || (S.ownsHouse ? 1 : 0);
-  $('rent-countdown').textContent = (S.rent > 0 && hLv === 0) ? `周六扣租 ¥${S.rent}` : (hLv >= 2 ? '🏢 大平层自动收租中' : '🏠 洋房免租');
+  $('rent-countdown').textContent = (S.rent > 0 && hLv === 0) ? nextRentText() : (hLv >= 2 ? '🏢 大平层自动收租中' : '🏠 洋房免租');
   $('pill-home-txt').textContent = hLv >= 2 ? '大平层' : (hLv === 1 ? '已安家' : '买房');
   updateLightingLabel();
 
@@ -1102,7 +1157,13 @@ function refresh() {
   if (g.need) {
     $('goal-progress').classList.remove('hidden');
     $('goal-progress-fill').style.width = Math.min(100, S.money / g.need * 100) + '%';
-    $('goal-text').textContent = `${g.text}（${Math.min(S.money, g.need)}/${g.need}）`;
+    $('goal-text').textContent = S.money >= g.need
+      ? `钱够了！点太平老街解锁摇奶茶（¥${g.need}）`
+      : `攒 ¥${g.need} 解锁太平街（还差 ¥${g.need - S.money}）· 点这里看赚钱入口`;
+  } else if (S.step >= 3) {
+    $('goal-progress').classList.add('hidden');
+    const houseLv2 = S.houseLevel || (S.ownsHouse ? 1 : 0);
+    $('goal-text').textContent = `冲首富：${S.debt > 0 ? `还债 ¥${S.debt}` : '已无债'} · ${houseLv2 ? '已买房' : `买房还差 ¥${Math.max(0, 600 - S.money)}`} · 开店 ¥200 起`;
   } else {
     $('goal-progress').classList.add('hidden');
     $('goal-text').textContent = g.text;
@@ -1129,7 +1190,12 @@ function refresh() {
 function nextStep() { S.step++; $('goalbar').classList.remove('flash'); void $('goalbar').offsetWidth; $('goalbar').classList.add('flash'); refresh(); }
 
 // ===== 弹窗与核心特色系统 =====
-function openSheet(html, bind) { $('sheet-body').innerHTML = html; $('sheet-mask').classList.remove('hidden'); if (bind) bind($('sheet-body')); }
+function openSheet(html, bind) {
+  $('sheet-body').innerHTML = `<button class="sheet-close" id="sheet-close" aria-label="关闭面板">✕</button>` + html;
+  $('sheet-mask').classList.remove('hidden');
+  const cb = $('sheet-close'); if (cb) cb.onclick = closeSheet;
+  if (bind) bind($('sheet-body'));
+}
 function closeSheet() { window.__christmasSheetOpen = false; $('sheet-mask').classList.add('hidden'); tutSheetClosed(); }
 $('sheet-mask').addEventListener('click', e => { if (e.target.id === 'sheet-mask') closeSheet(); });
 
@@ -1316,7 +1382,7 @@ function openCheckinSheet() {
           closeSheet();
           world3d.movePlayerTo(d.x, d.z + 2.5);
           mp.sendMove(d.x, d.z + 2.5);
-          world3d.focusPoint(d.x, d.z);
+          flyToPin(d.id, d.x, d.z, openCheckinSheet);
           toast(`🚶 正在前往${sp.name}，到了再点合影`);
           return;
         }
@@ -1380,17 +1446,28 @@ function buyScooter() {
 
 function tryUnlockDistrict(d) {
   if (S.money >= d.cost) {
-    dialog(d.npc, `花费 <b>¥${d.cost}</b> 在 3D 地图上解锁「<b>${d.name}</b>」，开启专属职业：<b>${d.jobName}</b>！`, [
+    dialog(d.npc, `花费 <b>¥${d.cost}</b> 解锁「<b>${d.name}</b>」，开启专属职业：<b>${d.jobName}</b>。点「解锁并开工」直接开工，不用再点一次！`, [
       { text: `解锁并开工（¥${d.cost}）`, fn: () => {
-        S.money -= d.cost; S.unlocked.push(d.id);
+        S.money -= d.cost; if (!S.unlocked.includes(d.id)) S.unlocked.push(d.id);
         if (d.id === 'taiping' && S.step === 2) S.step = 3;
-        addXP(60); toast(`🎉 已解锁「${d.name}」！`);
+        addXP(60); toast(`🎉 已解锁「${d.name}」，直接开工！`);
         post(`在 3D 长沙地图解锁了「${d.name}」，开启新职业：${d.jobName}`, './assets/iso_huangxing.jpg');
-        refresh();
+        refresh(); tutEvent('unlock');
+        setTimeout(() => launchDistrictJob(d), 350); // 解锁后直接开工
       } },
       { text: '先留着钱' }
     ]);
-  } else toast(`🔒 解锁「${d.name}」需要 ¥${d.cost}（还差 ¥${d.cost - S.money}）`);
+    return;
+  }
+  const gap = d.cost - S.money;
+  const quizDone = S.qaDay === new Date().toDateString();
+  const metroDone = S.stamps.includes('spot_metro');
+  dialog(d.npc, `🔒 解锁「<b>${d.name}</b>」需要 <b>¥${d.cost}</b>，你有 ¥${S.money}，<b>还差 ¥${gap}</b>。<br>下面都是能马上赚钱的入口，收益写清楚了：`, [
+    { text: '🛵 再跑一单外卖（基础 ¥12，夜里更高）', fn: () => startDelivery(false, 12, '五一广场外卖骑手') },
+    ...(quizDone ? [] : [{ text: '🧓 问老长沙每日答题（答对 +¥30）', fn: openNpcQaSheet }]),
+    ...(metroDone ? [] : [{ text: '🚇 五一广场地铁口打卡（+¥15）', fn: () => { const sp = TOURIST_SPOTS.find(x => x.id === 'spot_metro'); if (sp) flyToPin(sp.id, sp.x, sp.z, () => openTouristSpotSheet(sp)); } }]),
+    { text: '先逛逛' }
+  ]);
 }
 
 // 🌊 湘江江面漂浮广告格子（对标 Lagos Life Sea Plots）
@@ -1583,6 +1660,7 @@ function openRichBoardSheet() {
     <div class="sheet-title">🏆 实时长沙首富榜</div>
     <div class="speech">当前总身价：<b style="color:#d97706">¥${myWorth}</b>（${rankLabel}）<br>总身价 = 现金 + 房产 + 街区资产 + 湘江格 - 负债。<br><b>冲上第 1 名，五一广场和 IFS 巨幅 3D 大屏将实时刷满你的名字和宣言！</b></div>
     ${board.map((c, i) => `<div class="item-row"><div class="item-emoji">${i === 0 ? '🏆' : i === 1 ? '🥈' : i === 2 ? '🥉' : '💼'}</div><div class="item-info"><div class="item-name">${esc(c.name)}</div><div class="item-desc">${esc(c.slogan)}</div></div><b style="color:${c.worth >= 0 ? '#16a34a' : '#dc2626'}">¥${c.worth}</b></div>`).join('')}
+    ${milestonesHtml()}
     <input id="rich-slogan-in" class="name-input" maxlength="18" value="${esc(S.richSlogan || '')}" placeholder="设置你的首富霸屏宣言（18字内）" style="margin:10px 0 8px" />
     <button class="btn-big" id="btn-save-slogan">${isTop ? '📢 立即更新全城 3D 首富巨幕' : '💾 预设我的首富霸屏宣言'}</button>
     ${richWelfareHtml(isTop, rank, Math.max(0, (board[0]?.worth || 0) - myWorth))}`,
@@ -1601,6 +1679,7 @@ function openFinanceSheet() {
   openSheet(`
     <div class="sheet-title">🧾 资产 · 负债与周六房租</div>
     <div class="speech">身份：<b>${f.title}</b><br>余额：<b style="color:#d97706">¥${S.money}</b><br>负债：<b style="color:${S.debt ? '#dc2626' : '#16a34a'}">${S.debt ? '¥' + S.debt : '已还清 🎉'}</b><br>周六房租：<b>${S.rent && !S.ownsHouse ? '¥' + S.rent + '/周' : '免租（自有房）'}</b></div>
+    ${milestonesHtml()}
     <div class="btn-col">
       ${S.debt > 0 ? `<button class="btn-big" id="btn-repay" ${S.money < Math.min(100, S.debt) ? 'disabled' : ''}>还债 ¥${Math.min(100, S.debt)}</button>` : ''}
       <button class="btn-ghost" id="btn-shop2">🧋 美食补给 / 吹空调回体力</button>
@@ -1661,22 +1740,73 @@ function startDelivery(isTutorial, customBase = null, customTitle = '送外卖')
   const cost = 10; if (!checkEnergy(cost)) return;
   clearActiveTimer();
   const mg = $('minigame'), time = isTutorial ? 12 : 8;
-  mg.innerHTML = `<div class="mg-title">🛵 ${customTitle}</div><div class="mg-sub">连续点击下方按钮加速冲向终点！</div><div class="mg-timer" id="mg-timer">剩余 ${time.toFixed(1)} 秒</div><div class="road"><div class="rider" id="rider" style="left:4%">${S.scooter ? '🛵' : '🚲'}</div><div class="flag">🏁</div></div><button class="tap-zone" id="tap">点！</button>`;
+  const dest = isTutorial ? '黄兴铜像' : '顾客手里';
+  mg.innerHTML = `<div class="mg-title">🛵 ${customTitle}</div>
+    <div class="mg-sub">把外卖送到<b>${dest}</b>：连点、长按按钮，或按空格/方向键加速。<br>先准备 3 秒，点按钮立即开始计时。</div>
+    <div class="mg-timer" id="mg-timer">准备 3 秒…</div>
+    <div class="mg-distance" id="mg-distance">距终点 800 米</div>
+    <div class="road"><div class="rider" id="rider" style="left:4%">${S.scooter ? '🛵' : '🚲'}</div><div class="flag">🏁</div></div>
+    <button class="tap-zone" id="tap">点 / 长按加速</button>`;
   mg.classList.remove('hidden');
-  let progress = 0, left = time, done = false;
+  let progress = 0, left = time, started = false, done = false, holding = false, holdTimer = null;
+  const prepEndsAt = Date.now() + 3000; let deadline = 0; // 用时间戳计时，掉帧不拖慢倒计时
   const step = S.scooter ? 9 : 6;
-  activeTimer = setInterval(() => { left -= 0.1; if ($('mg-timer')) $('mg-timer').textContent = `剩余 ${Math.max(0, left).toFixed(1)} 秒`; if (left <= 0 && !done) finish(); }, 100);
-  $('tap').onpointerdown = (e) => { e.preventDefault(); if (done) return; progress = Math.min(100, progress + step); $('rider').style.left = (4 + progress * 0.78) + '%'; if (progress >= 100) finish(); };
+  const draw = () => {
+    const rider = $('rider'); if (rider) rider.style.left = (4 + progress * 0.78) + '%';
+    const dist = $('mg-distance'); if (dist) dist.textContent = progress >= 100 ? '已到终点！' : `距终点 ${Math.round((100 - progress) * 8)} 米 · 已跑 ${Math.round(progress)}%`;
+  };
+  const begin = () => { if (!started && !done) { started = true; deadline = Date.now() + time * 1000; const el = $('mg-timer'); if (el) el.textContent = `剩余 ${left.toFixed(1)} 秒`; } };
+  activeTimer = setInterval(() => {
+    if (done) return;
+    if (!started) {
+      const prepLeft = (prepEndsAt - Date.now()) / 1000;
+      const el = $('mg-timer');
+      if (prepLeft <= 0) begin();
+      else if (el) el.textContent = `准备 ${Math.ceil(prepLeft)} 秒…点按钮立即开始`;
+      return;
+    }
+    left = Math.max(0, (deadline - Date.now()) / 1000);
+    const el = $('mg-timer'); if (el) el.textContent = `剩余 ${left.toFixed(1)} 秒`;
+    if (left <= 0) finish();
+  }, 100);
+  const advance = () => {
+    if (done) return;
+    begin();
+    progress = Math.min(100, progress + step);
+    draw();
+    if (progress >= 100) finish();
+  };
+  const tapBtn = $('tap');
+  tapBtn.onpointerdown = (e) => {
+    e.preventDefault(); advance();
+    holding = true;
+    clearInterval(holdTimer);
+    holdTimer = setInterval(() => { if (holding) advance(); }, 170); // 长按持续加速
+  };
+  const stopHold = () => { holding = false; clearInterval(holdTimer); };
+  tapBtn.onpointerup = stopHold; tapBtn.onpointerleave = stopHold; tapBtn.onpointercancel = stopHold;
+  const onKey = (e) => {
+    if (done) { document.removeEventListener('keydown', onKey); return; }
+    if (['Space', 'Enter', 'ArrowRight', 'ArrowUp'].includes(e.code)) { e.preventDefault(); if (!e.repeat || e.code === 'Space') advance(); }
+  };
+  document.addEventListener('keydown', onKey);
+  draw();
   function finish() {
-    done = true; clearActiveTimer();
-    const stars = progress < 100 ? 1 : (left / time > 0.35 ? 3 : 2);
+    if (done) return;
+    done = true; clearActiveTimer(); stopHold(); document.removeEventListener('keydown', onKey);
+    const success = progress >= 100;
+    const remainM = Math.round((100 - progress) * 8);
+    const stars = !success ? 1 : (left / time > 0.35 ? 3 : 2);
     const base = customBase || (isTutorial ? 16 : (S.scooter ? 15 : 10));
-    const pay = applyPayBonus(progress < 100 ? Math.max(4, Math.round(base * 0.4)) : base + (stars - 2) * 4 + 4, 'delivery');
+    const pay = applyPayBonus(!success ? Math.max(4, Math.round(base * 0.4)) : base + (stars - 2) * 4 + 4, 'delivery');
     drainNeeds(cost); addXP(20 + stars * 5);
-    showResult(stars, pay, progress < 100 ? '没送到，给了辛苦费' : '外卖准时送达！五星好评', () => { if (isTutorial) nextStep(); }, isTutorial ? null : () => startDelivery(false, customBase, customTitle));
+    showResult(stars, pay,
+      success ? `外卖准时送到${dest}！五星好评` : `没送到，还差 ${remainM} 米`,
+      () => { if (isTutorial && success && S.step === 1) nextStep(); else if (isTutorial && !success) toast('🛵 没关系，点五一广场气泡找强哥再送一单'); },
+      () => startDelivery(isTutorial, customBase, customTitle),
+      success ? {} : { okLabel: '收下辛苦费', retryLabel: '重试这一单', detail: `差 ${remainM} 米到终点。重试是新的一单（再耗 10 精力），辛苦费已经到账。`, noTutWork: true });
   }
 }
-
 function startPhoto(payMult = 1, customTitle = '黄兴铜像跟拍') {
   const cost = 8; if (!checkEnergy(cost)) return;
   clearActiveTimer();
@@ -1754,16 +1884,25 @@ function startFashionJob(title, payBase) {
   mg.classList.remove('hidden'); renderRound();
 }
 
-function showResult(stars, pay, msg, after, retry) {
+function showResult(stars, pay, msg, after, retry, opts = {}) {
   const mg = $('minigame');
   // 奖励在结算页出现时一次性入账并落盘：点「收下」只关闭，刷新不丢钱、连点也不重复发
   addMoney(pay);
   save();
   let closed = false;
-  mg.innerHTML = `<div class="mg-title">${msg}</div><div class="result-stars">${'⭐'.repeat(stars)}${'☆'.repeat(3 - stars)}</div><div class="result-money">+ ¥${pay}</div><button class="btn-big" id="mg-ok" style="margin-top:auto" disabled>收下</button>${stars < 3 && retry ? '<button class="btn-ghost" id="mg-retry" style="margin-top:10px" disabled>收下并再来一次</button>' : ''}`;
+  const okLabel = opts.okLabel || '收下';
+  const retryLabel = opts.retryLabel || '收下并再来一次';
+  mg.innerHTML = `<div class="mg-title">${msg}</div>
+    ${opts.detail ? `<div class="mg-sub">${opts.detail}</div>` : ''}
+    <div class="result-stars">${'⭐'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+    <div class="result-money">+ ¥${pay}</div>
+    <div class="btn-col" style="width:100%;margin-top:auto">
+      ${retry && (stars < 3 || opts.retryLabel) ? `<button class="btn-big" id="mg-retry" disabled>${retryLabel}</button>` : ''}
+      <button class="${retry && opts.retryLabel ? 'btn-ghost' : 'btn-big'}" id="mg-ok" disabled>${okLabel}</button>
+    </div>`;
   setTimeout(() => { if ($('mg-ok')) $('mg-ok').disabled = false; if ($('mg-retry')) $('mg-retry').disabled = false; }, 450);
-  $('mg-ok').onclick = () => { if (closed) return; closed = true; mg.classList.add('hidden'); after && after(); refresh(); maybeTriggerEncounter(); tutEvent('work'); };
-  if ($('mg-retry')) $('mg-retry').onclick = () => { if (closed) return; closed = true; mg.classList.add('hidden'); refresh(); tutEvent('work'); setTimeout(retry, 280); };
+  $('mg-ok').onclick = () => { if (closed) return; closed = true; mg.classList.add('hidden'); after && after(); refresh(); maybeTriggerEncounter(); if (!opts.noTutWork) tutEvent('work'); };
+  if ($('mg-retry')) $('mg-retry').onclick = () => { if (closed) return; closed = true; mg.classList.add('hidden'); refresh(); if (!opts.noTutWork) tutEvent('work'); setTimeout(retry, 280); };
 }
 
 
@@ -1959,21 +2098,22 @@ function housePriceTick() {
 function setEventBuff(mult, minutes, label) {
   S.eventBuffMult = mult;
   S.eventBuffUntil = Date.now() + minutes * 60000;
-  toast(`🔥 ${label}：接下来 ${minutes} 分钟打工+经营收入 ×${mult}`);
+  const until = new Date(S.eventBuffUntil);
+  toast(`🔥 收益加成（不是立即现金）：${label}，${minutes} 分钟内打工+经营收入 ×${mult}，到 ${until.getHours()}:${String(until.getMinutes()).padStart(2, '0')} 结束`);
 }
 const LOCAL_EVENTS = [
-  { title: '🎆 橘子洲烟花夜', text: '今晚橘子洲放烟花，湘江边人山人海，游客消费欲爆棚！', a: { label: '📸 去江边摆摊拍照赚钱', fn: () => { addMoney(70); setEventBuff(1.5, 5, '烟花夜人流'); } }, b: { label: '🎇 陪家人看烟花（心情+25）', fn: () => { S.mood = Math.min(100, (S.mood ?? 85) + 25); toast('🎇 烟花照亮湘江，心情 +25'); refresh(); } } },
-  { title: '🧋 茶颜悦色新品爆单', text: '茶颜出了限定新品，太平老街排队排到街口，奶茶店忙疯了！', a: { label: '🧋 去帮忙摇奶茶（+¥60）', fn: () => { addMoney(60); setEventBuff(1.4, 5, '奶茶爆单'); } }, b: { label: '😋 自己排队喝一杯（-¥16 心情+20）', fn: () => { if (S.money >= 16) S.money -= 16; S.mood = Math.min(100, (S.mood ?? 85) + 20); toast('🧋 幽兰拿铁真香，心情 +20'); refresh(); } } },
+  { title: '🎆 橘子洲烟花夜', text: '今晚橘子洲放烟花，湘江边人山人海，游客消费欲爆棚！', a: { label: '📸 去江边摆摊（立即 +¥70；另享 5 分钟收入 ×1.5）', fn: () => { addMoney(70); setEventBuff(1.5, 5, '烟花夜人流'); } }, b: { label: '🎇 陪家人看烟花（心情+25）', fn: () => { S.mood = Math.min(100, (S.mood ?? 85) + 25); toast('🎇 烟花照亮湘江，心情 +25'); refresh(); } } },
+  { title: '🧋 茶颜悦色新品爆单', text: '茶颜出了限定新品，太平老街排队排到街口，奶茶店忙疯了！', a: { label: '🧋 去帮忙摇奶茶（立即 +¥60；另享 5 分钟收入 ×1.4）', fn: () => { addMoney(60); setEventBuff(1.4, 5, '奶茶爆单'); } }, b: { label: '😋 自己排队喝一杯（-¥16 心情+20）', fn: () => { if (S.money >= 16) S.money -= 16; S.mood = Math.min(100, (S.mood ?? 85) + 20); toast('🧋 幽兰拿铁真香，心情 +20'); refresh(); } } },
   { title: '🌧️ 长沙暴雨黄色预警', text: '暴雨说来就来，地铁口挤满避雨的人，外卖和网约车单价飙升！', a: { label: '🛵 冒雨接单（+¥80 精力-10）', fn: () => { S.energy = Math.max(0, S.energy - 10); addMoney(80); } }, b: { label: '☔ 帮路人撑伞指路（心情+15 经验+30）', fn: () => { S.mood = Math.min(100, (S.mood ?? 85) + 15); addXP(30); toast('☔ 好人好事，心情 +15'); refresh(); } } },
-  { title: '📱 网红探店五一广场', text: '百万粉丝博主来五一广场直播探店，整条街的店都被带火了！', a: { label: '🏪 蹭热度搞促销', fn: () => setEventBuff(1.6, 6, '网红探店带货') }, b: { label: '👋 挤进直播间露个脸（经验+50）', fn: () => { addXP(50); post('在五一广场偶遇网红直播探店，成功露脸 📱'); toast('📱 露脸成功，经验 +50'); refresh(); } } },
+  { title: '📱 网红探店五一广场', text: '百万粉丝博主来五一广场直播探店，整条街的店都被带火了！', a: { label: '🏪 蹭热度搞促销（无立即现金；6 分钟收入 ×1.6）', fn: () => setEventBuff(1.6, 6, '网红探店带货') }, b: { label: '👋 挤进直播间露个脸（经验+50）', fn: () => { addXP(50); post('在五一广场偶遇网红直播探店，成功露脸 📱'); toast('📱 露脸成功，经验 +50'); refresh(); } } },
   { title: '🚇 五一广场站限流', text: '周末客流太大地铁站限流，地面交通和步行街反而更热闹。', a: { label: '🚕 开网约车接驳乘客（+¥55）', fn: () => addMoney(55) }, b: { label: '🚶 Citywalk 逛老街（心情+18）', fn: () => { S.mood = Math.min(100, (S.mood ?? 85) + 18); toast('🚶 逛了白果园老巷，心情 +18'); refresh(); } } },
-  { title: '🌶️ 坡子街美食节', text: '坡子街办美食节，臭豆腐、口味虾、糖油粑粑摊位前全是人！', a: { label: '🍢 摆摊卖小吃（+¥75）', fn: () => { addMoney(75); setEventBuff(1.4, 5, '美食节客流'); } }, b: { label: '🍜 从街头吃到街尾（-¥25 全恢复）', fn: () => { if (S.money >= 25) S.money -= 25; S.energy = Math.min(100, S.energy + 25); S.hunger = Math.min(100, (S.hunger ?? 90) + 30); S.mood = Math.min(100, (S.mood ?? 85) + 20); toast('🍜 吃爽了，全属性恢复'); refresh(); } } },
+  { title: '🌶️ 坡子街美食节', text: '坡子街办美食节，臭豆腐、口味虾、糖油粑粑摊位前全是人！', a: { label: '🍢 摆摊卖小吃（立即 +¥75；另享 5 分钟收入 ×1.4）', fn: () => { addMoney(75); setEventBuff(1.4, 5, '美食节客流'); } }, b: { label: '🍜 从街头吃到街尾（-¥25 全恢复）', fn: () => { if (S.money >= 25) S.money -= 25; S.energy = Math.min(100, S.energy + 25); S.hunger = Math.min(100, (S.hunger ?? 90) + 30); S.mood = Math.min(100, (S.mood ?? 85) + 20); toast('🍜 吃爽了，全属性恢复'); refresh(); } } },
   { title: '🏠 东岸小区传拆迁风声', text: '蔡锷路一带传出旧改消息，附近房价悄悄动了动。', a: { label: '📈 关注房价走势', fn: () => { S.housePriceIdx = Math.min(165, (S.housePriceIdx || 100) + 4); toast(`📈 房价指数涨到 ${Math.round(S.housePriceIdx)}${houseLevelNow() ? `，你的房子估值 ¥${houseValuation()}` : '，早买房早受益'}`); refresh(); } }, b: { label: '🧘 不听风就是雨', fn: () => { addXP(20); toast('🧘 稳住心态，经验 +20'); refresh(); } } },
   { title: '🎓 岳麓山红枫季', text: '爱晚亭红枫正艳，大学生和游客把岳麓山挤爆，文旅生意火热。', a: { label: '⛰️ 去当临时导游（+¥65）', fn: () => addMoney(65) }, b: { label: '🍁 爬山看枫叶（心情+22 精力-8）', fn: () => { S.energy = Math.max(0, S.energy - 8); S.mood = Math.min(100, (S.mood ?? 85) + 22); toast('🍁 层林尽染，心情 +22'); refresh(); } } }
 ];
 let localEventTimer = null;
 function maybeLocalEvent() {
-  if (!S.created || tutActive) return;
+  if (!S.created || tutActive || isBusyUi()) return;
   if (!$('screen-game').classList.contains('active')) return;
   if (!$('sheet-mask').classList.contains('hidden')) return;
   if (!$('minigame').classList.contains('hidden')) return;
@@ -2501,12 +2641,11 @@ function bindNpcTarget(body, target) {
     if (target.type === 'rich') return openRichBoardSheet();
     if (target.type === 'spot') {
       const sp = TOURIST_SPOTS.find(x => x.id === target.id);
-      if (sp && world3d) { world3d.focusPoint(sp.x, sp.z); world3d.desiredZoom = 0.72; }
-      if (sp) setTimeout(() => openTouristSpotSheet(sp), 650);
+      if (sp) flyToPin(sp.id, sp.x, sp.z, () => openTouristSpotSheet(sp));
       return;
     }
     const d = DISTRICTS.find(x => x.id === target.id);
-    if (d && world3d) { world3d.focusPoint(d.x, d.z); world3d.desiredZoom = 0.72; }
+    if (d) flyToPin(d.id, d.x, d.z, () => { if (!S.unlocked.includes(d.id) && !d.isHousing) tryUnlockDistrict(d); else if (d.id === 'wuyi') openWuyiHub(); else if (d.isHousing) openHouseSheet(); else launchDistrictJob(d); });
   };
 }
 function openNpcQaSheet() {
@@ -2579,13 +2718,12 @@ function openDailyQuiz() {
 
 // ===== 🎓 新手引导任务链：一步步熟悉游戏（可跳过 / 可重玩，进度存档）=====
 const TUT_STEPS = [
-  { id: 'drag', icon: '🗺️', title: '先逛逛五一广场', text: '用手指按住地图左右拖动，看看 3D 长沙城；双指捏合可以缩放，点右下角按钮能转视角、换日照。', chip: '🎓 1/7 按住地图拖一拖' },
-  { id: 'stamp', icon: '📸', title: '点一个地标打卡', text: '点地图上粉色的景点气泡（比如「五一广场地铁口」），再点「📸 打卡盖章」——能赚钱、涨心情，集齐印章还有大奖。', chip: '🎓 2/7 点「📸 打卡盖章」' },
-  { id: 'job', icon: '💼', title: '接单打工赚钱', text: '点底部「💼 职业」看看全长沙的活儿，再点「五一广场」那一行的「飞过去」，镜头会带你过去。', chip: '🎓 3/7 点五一广场那一行「飞过去」' },
-  { id: 'work', icon: '🛵', title: '完成第一单工作', text: '点地图上的「五一广场」气泡找强哥接单，连点按钮把外卖送到，最后点「收下」领工资。', chip: '🎓 4/7 接单后连点加速，送完点「收下」' },
-  { id: 'emote', icon: '😊', title: '和全城玩家互动', text: '点顶部「😊 互动」发个表情，你的头顶会冒气泡，同屏真人玩家都看得到；也可以点「📻 广播」发全城弹幕。', chip: '🎓 5/7 选一个表情发出去' },
-  { id: 'rich', icon: '🏆', title: '看看首富榜和大屏', text: '点顶部「🏆 首富榜」看看谁最有钱。冲到第 1 名，你的名字和宣言会霸占五一广场、IFS 的 3D 巨幕广告牌！', chip: '🎓 6/7 看完首富榜，点这里下一步 →' },
-  { id: 'reward', icon: '🎁', title: '新手任务完成！', text: '你已经会逛城、打卡、打工、互动了。接下来攒钱解锁太平老街、还债买房，冲击长沙首富！', chip: '' }
+  { id: 'work', icon: '🛵', title: '先找强哥送第一单', text: '只看一个目标：点地图上高亮的「五一广场」气泡找强哥，接单后连点/长按把外卖送到黄兴铜像。地图可拖动缩放，先赚钱再逛城。', chip: '🎓 1/6 点五一广场找强哥送第一单' },
+  { id: 'stamp', icon: '🚇', title: '去五一广场地铁口打卡', text: '第一单送完，再去地铁口：点高亮的「五一广场地铁口」气泡（点不到就点边缘指示飞过去），再点「📸 打卡盖章」赚钱涨心情。', chip: '🎓 2/6 点地铁口气泡打卡盖章' },
+  { id: 'unlock', icon: '🧋', title: '攒钱解锁太平老街', text: '攒够 ¥180 点「太平老街」解锁摇奶茶。钱不够时点目标条，会列出赚钱入口和收益；解锁后直接开工。', chip: '🎓 3/6 攒 ¥180 解锁太平老街' },
+  { id: 'emote', icon: '😊', title: '和全城玩家互动', text: '点顶部「😊 互动」发个表情，你的头顶会冒气泡，同屏真人玩家都看得到；也可以点「📻 广播」发全城弹幕。', chip: '🎓 4/6 选一个表情发出去' },
+  { id: 'rich', icon: '🏆', title: '看看首富榜和大屏', text: '点顶部「🏆 首富榜」看看谁最有钱。冲到第 1 名，你的名字和宣言会霸占五一广场、IFS 的 3D 巨幕广告牌！', chip: '🎓 5/6 看完首富榜，点这里下一步 →' },
+  { id: 'reward', icon: '🎁', title: '新手任务完成！', text: '你已经会赚钱、打卡、解锁、互动了。接下来还债、买房、开店，冲击长沙首富！', chip: '' }
 ];
 let tutActive = false, tutRichOpened = false, tutTimer = null, tutDragStart = null, tutRaf = null, tutEdgeTarget = null;
 
@@ -2623,7 +2761,13 @@ function tutEnsureDom() {
   edge.innerHTML = '<span id="tut-edge-arrow">➤</span><span id="tut-edge-text">目标在这边 · 点我飞过去</span>';
   $('phone').appendChild(edge);
   edge.onclick = () => {
-    if (tutEdgeTarget && world3d) { world3d.focusPoint(tutEdgeTarget.x, tutEdgeTarget.z); world3d.desiredZoom = 0.68; }
+    if (!tutEdgeTarget) return;
+    const target = tutEdgeTarget;
+    flyToPin(target.id, target.x, target.z, () => {
+      if (target.id === 'wuyi') openWuyiHub();
+      else if (target.id === 'taiping') tryUnlockDistrict(DISTRICTS.find(x => x.id === 'taiping'));
+      else { const sp = TOURIST_SPOTS.find(x => x.id === target.id); if (sp) openTouristSpotSheet(sp); }
+    });
   };
   $('tut-skip-step').onclick = () => tutAdvance(true);
   $('tut-skip-all').onclick = () => {
@@ -2650,18 +2794,24 @@ function tutEnsureDom() {
   document.addEventListener('pointercancel', clearDrag, true);
 }
 function tutStampSpot() {
-  return TOURIST_SPOTS.find(sp => !S.stamps.includes(sp.id)) || TOURIST_SPOTS[0];
+  const metro = TOURIST_SPOTS.find(sp => sp.id === 'spot_metro');
+  if (metro && !S.stamps.includes(metro.id)) return metro;
+  return TOURIST_SPOTS.find(sp => !S.stamps.includes(sp.id)) || metro || TOURIST_SPOTS[0];
 }
 function tutTargetPinInfo() {
   const cur = TUT_STEPS[tutState().step];
-  if (!cur) return null;
+  if (!cur || isBusyUi()) return null; // 小游戏/结算/弹窗期间暂停箭头
   if (cur.id === 'stamp' && !document.querySelector('#sp-stamp, #sp-revisit')) {
     const sp = tutStampSpot();
     return sp ? { id: sp.id, x: sp.x, z: sp.z, label: sp.name } : null;
   }
-  if (cur.id === 'work' && !document.querySelector('#mg-ok') && !document.querySelector('#sheet-body button[data-i="0"]')) {
+  if (cur.id === 'work') {
     const d = DISTRICTS.find(x => x.id === 'wuyi');
-    return d ? { id: d.id, x: d.x, z: d.z, label: '五一广场' } : null;
+    return d ? { id: d.id, x: d.x, z: d.z, label: '五一广场 · 强哥' } : null;
+  }
+  if (cur.id === 'unlock') {
+    const d = DISTRICTS.find(x => x.id === 'taiping');
+    return d ? { id: d.id, x: d.x, z: d.z, label: '太平老街' } : null;
   }
   return null;
 }
@@ -2669,9 +2819,9 @@ function tutPlaceMarkers() {
   const arrow = $('tut-arrow'), ring = $('tut-ring'), edge = $('tut-edge');
   if (!arrow || !ring || !edge) return;
   const hideAll = () => { arrow.classList.add('hidden'); ring.classList.add('hidden'); edge.classList.add('hidden'); tutEdgeTarget = null; };
-  if (!tutActive) return hideAll();
+  if (!tutActive || isBusyUi()) return hideAll();
   const cur = TUT_STEPS[tutState().step];
-  if (!cur || cur.id === 'drag') return hideAll();
+  if (!cur) return hideAll();
   const phone = $('phone').getBoundingClientRect();
   const placeArrowRing = (cx, topY, ringCx, ringCy, ringW, ringH) => {
     edge.classList.add('hidden'); tutEdgeTarget = null;
@@ -2738,10 +2888,11 @@ function tutTarget() {
   const cur = TUT_STEPS[tutState().step];
   if (!cur) return null;
   const sheetOpen = !$('sheet-mask').classList.contains('hidden');
+  if (isBusyUi() && !sheetOpen) return null;
   switch (cur.id) {
     case 'stamp': return document.querySelector('#sp-stamp, #sp-revisit') || document.querySelector(`.pin3d[data-pin-id="${tutStampSpot().id}"]`);
-    case 'job': return document.querySelector('#sheet-body .item-btn[data-id="wuyi"]') || document.querySelector('.bottomnav button[data-nav="jobs"]');
-    case 'work': return document.querySelector('#mg-ok') || document.querySelector('#sheet-body button[data-i="0"]') || document.querySelector('.pin3d[data-pin-id="wuyi"]');
+    case 'work': return document.querySelector('#sheet-body button[data-i="0"]') || document.querySelector('.pin3d[data-pin-id="wuyi"]');
+    case 'unlock': return document.querySelector('#sheet-body button[data-i="0"]') || document.querySelector('.pin3d[data-pin-id="taiping"]') || $('goalbar');
     case 'emote': return document.querySelector('#sheet-body .emote-btn, #btn-send-radio') || $('pill-emote');
     case 'rich': return sheetOpen ? null : $('pill-rich');
     case 'reward': return $('tut-claim');
@@ -2761,19 +2912,12 @@ function tutSync() {
   const mgOpen = !$('minigame').classList.contains('hidden');
   const covered = sheetOpen || mgOpen;
   card.classList.toggle('hidden', covered);
-  chip.classList.toggle('hidden', !covered);
-  if (covered) chip.textContent = cur.chip || `🎓 ${tutState().step + 1}/7 ${cur.title}`;
-  const target = tutTarget();
-  if (target) target.classList.add('tut-highlight');
-  const phone = $('phone').getBoundingClientRect();
-  if (cur.id === 'drag' && !covered) {
-    hand.classList.remove('hidden');
-    hand.classList.add('tut-hand-drag');
-    hand.style.left = (phone.width / 2 - 19) + 'px';
-    hand.style.top = (phone.height * 0.52) + 'px';
-  } else {
-    hand.classList.add('hidden');
-    hand.classList.remove('tut-hand-drag');
+  chip.classList.add('hidden'); // 单主线：弹窗/小游戏期间不叠加提示条，回地图再显示任务卡
+  hand.classList.add('hidden');
+  hand.classList.remove('tut-hand-drag');
+  if (!covered) {
+    const target = tutTarget();
+    if (target) target.classList.add('tut-highlight');
   }
   tutPlaceMarkers();
 }
@@ -2798,8 +2942,9 @@ function tutEnterStep() {
   const cur = TUT_STEPS[tutState().step];
   if (!cur || !world3d) return;
   try {
-    if (cur.id === 'stamp') { const sp = tutStampSpot(); if (sp) { world3d.focusPoint(sp.x, sp.z); world3d.desiredZoom = 0.68; } }
-    if (cur.id === 'work') { const d = DISTRICTS.find(x => x.id === 'wuyi'); if (d) { world3d.focusPoint(d.x, d.z); world3d.desiredZoom = 0.68; } }
+    if (cur.id === 'unlock' && S.unlocked.includes('taiping')) { setTimeout(() => tutAdvance(false), 300); return; }
+    const info = tutTargetPinInfo();
+    if (info) flyToPin(info.id, info.x, info.z, null); // 只居中缩小，不自动开面板打断
   } catch (e) { /* 镜头定位失败不挡引导 */ }
 }
 function tutAdvance(skippedStep) {
@@ -2816,7 +2961,7 @@ function tutEvent(name) {
   const cur = TUT_STEPS[tutState().step];
   if (!cur) return;
   if (name === 'rich-open') { if (cur.id === 'rich') { tutRichOpened = true; tutSync(); } return; }
-  const map = { drag: 'drag', stamp: 'stamp', 'job-pick': 'job', work: 'work', emote: 'emote' };
+  const map = { stamp: 'stamp', work: 'work', unlock: 'unlock', emote: 'emote' };
   if (map[name] === cur.id) setTimeout(() => tutAdvance(false), name === 'work' ? 650 : 380);
 }
 function tutSheetClosed() {
@@ -2902,7 +3047,10 @@ $('btn-lighting').onclick = () => {
 $('goalbar').onclick = () => {
   const g = GOALS[Math.min(S.step, GOALS.length - 1)];
   const d = DISTRICTS.find(x => x.id === (g.focus || 'wuyi'));
-  if (d && world3d) world3d.focusPoint(d.x, d.z);
+  if (!d) return;
+  if (S.step === 2 && d.id === 'taiping' && !S.unlocked.includes('taiping')) return tryUnlockDistrict(d);
+  if (S.step >= 3) return openRichBoardSheet();
+  flyToPin(d.id, d.x, d.z, () => { if (d.id === 'wuyi') openWuyiHub(); });
 };
 
 document.querySelectorAll('.bottomnav button').forEach(b => b.onclick = () => {
@@ -2933,7 +3081,8 @@ document.querySelectorAll('.bottomnav button').forEach(b => b.onclick = () => {
         body.querySelectorAll('.item-btn[data-id]').forEach(btn => btn.onclick = () => {
         const d = DISTRICTS.find(x => x.id === btn.dataset.id);
         closeSheet();
-        if (d && world3d) { world3d.focusPoint(d.x, d.z); if (!S.unlocked.includes(d.id)) tryUnlockDistrict(d); }
+        if (d && !S.unlocked.includes(d.id)) { flyToPin(d.id, d.x, d.z); tryUnlockDistrict(d); }
+        else if (d) flyToPin(d.id, d.x, d.z, () => { if (d.id === 'wuyi') openWuyiHub(); else launchDistrictJob(d); });
         if (d && d.id === 'wuyi') tutEvent('job-pick');
         });
       });
@@ -2984,7 +3133,7 @@ $('btn-draw-fate').onclick = () => {
 $('btn-copy-fate').onclick = openPosterSheet;
 $('btn-enter-world').onclick = () => {
   sfx.metro(); show('screen-game'); checkSaturdayRent(); ensure3DWorld(); refresh(); syncMpProfile();
-  toast(`欢迎来到 3D 长沙，${S.name}！跟着底部新手任务一步步来，7 步学会全套玩法`);
+  toast(`欢迎来到 3D 长沙，${S.name}！跟着底部新手任务一步步来，先找强哥送第一单`);
   bizOfflineSettle(); setTimeout(maybeStartTutorial, 700);
   const gb = $('goalbar');
   if (gb) { gb.classList.remove('flash'); void gb.offsetWidth; gb.classList.add('flash'); }
@@ -3006,8 +3155,8 @@ setInterval(() => {
 // 长沙全城突发事件每 75 秒轮换
 setInterval(() => {
   currentEvent = CITY_EVENTS[Math.floor(Math.random() * CITY_EVENTS.length)];
-  if ($('event-text')) $('event-text').textContent = currentEvent.text;
-  if (S.created) toast(`📢 全城突发：${currentEvent.text}`);
+  if ($('event-text')) $('event-text').textContent = `${currentEvent.text}（仅对应职业，约75秒轮换）`;
+  if (S.created && !isBusyUi()) toast(`📢 全城突发：${currentEvent.text}（仅对应职业收益）`);
 }, 75000);
 
 // 五一商圈名下店铺自动分红（每 35 秒结算一次！）
