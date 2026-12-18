@@ -382,7 +382,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, online: clients.size }));
   }
-  const ext = path.extname(urlPath).toLowerCase();
+  const ext = urlPath === '/' ? '.html' : path.extname(urlPath).toLowerCase();
   const allowed = STATIC_FILES.has(urlPath) ||
     (STATIC_DIRS.some(d => urlPath.startsWith(d)) && STATIC_EXTS.has(ext));
   if (!allowed) { res.writeHead(404); return res.end('Not Found'); }
