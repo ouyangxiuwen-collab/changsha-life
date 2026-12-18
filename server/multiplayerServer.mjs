@@ -11,6 +11,25 @@ import { checkText } from './contentFilter.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const STATE_FILE = path.join(__dirname, 'world_state.json');
+// GM 令牌：存服务器本地文件 server/gm_token.txt（已 gitignore，不进仓库/前端），不存在则随机生成
+const GM_TOKEN_FILE = path.join(__dirname, 'gm_token.txt');
+let GM_TOKEN = String(process.env.GM_TOKEN || '').trim();
+if (!GM_TOKEN) {
+  try { GM_TOKEN = fs.readFileSync(GM_TOKEN_FILE, 'utf8').trim(); } catch {}
+  if (!GM_TOKEN) {
+    GM_TOKEN = crypto.randomBytes(12).toString('hex');
+    try { fs.writeFileSync(GM_TOKEN_FILE, GM_TOKEN + '\n', { mode: 0o600 }); } catch {}
+  }
+}
+function gmTokenOk(client, token) {
+  const now = Date.now();
+  client._gmFails = (client._gmFails || []).filter(t => now - t < 60000);
+  if (client._gmFails.length >= 5) return false; // 1分钟错5次锁定
+  const a = Buffer.from(String(token || '')), b = Buffer.from(GM_TOKEN);
+  const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (!ok) client._gmFails.push(now);
+  return ok;
+}
 const PORT = Number(process.env.PORT || 8765);
 
 const MIME = {
@@ -51,6 +70,7 @@ try {
     const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     if (saved && Array.isArray(saved.billboards)) worldState.billboards = saved.billboards;
     if (saved && saved.seaPlots) worldState.seaPlots = saved.seaPlots;
+    if (saved && typeof saved.lotteryPool === 'number') worldState.lotteryPool = saved.lotteryPool;
     if (saved && saved.richLedger) worldState.richLedger = { ...DEFAULT_STATE.richLedger, ...saved.richLedger };
   }
 } catch {}
@@ -141,7 +161,15 @@ function ugcRateLimited(client, scene) {
 }
 
 // ===== 服务端记账止血：余额校验 / 扣费 / 涨幅封顶（完整账号记账待备案后）=====
-const COSTS = { radio: 20, billboard: 150, seaplot: 88, redpacket: 20 };
+const COSTS = { radio: 20, billboard: 150, seaplot: 88, redpacket: 20, lottery: 20 };
+// 长沙幸运刮刮乐（纯游戏币、无真实货币/提现/真实彩票品牌）：服务端开奖记账，概率透明
+// 奖池：种子¥88,888，每票¥4入池滚动，头奖概率0.005%(1/20000)中奖池全额并重置；
+// 期望：基础奖约¥14 + 头奖池回流¥4/票，总返奖约90%<票价，防刷钱
+const LOTTERY = { price: 20, dailyLimit: 10, poolSeed: 88888, poolPerTicket: 4,
+  tiers: [ // [奖金, 概率%]
+    [0, 50], [10, 25], [20, 15], [50, 7], [100, 2.5], [500, 0.495], ['jackpot', 0.005]
+  ] };
+if (typeof worldState.lotteryPool !== 'number') worldState.lotteryPool = LOTTERY.poolSeed;
 const MAX_NETWORTH = 999999;
 function validateNetWorth(client, claimed) {
   const now = Date.now();
@@ -254,6 +282,7 @@ function handleMessage(client, raw) {
         billboards: worldState.billboards,
         seaPlots: worldState.seaPlots,
         richBoard: getRichBoard(),
+        lotteryPool: worldState.lotteryPool,
         nextCityEventAt
       });
       broadcast({ type: 'player_join', player: p, onlineCount: clients.size }, client.id);
@@ -340,6 +369,75 @@ function handleMessage(client, raw) {
     if (!EMOTE_IDS.has(msg.emote)) return; // 只接受白名单预设动作
     if (ugcRateLimited(client, 'emote')) return;
     broadcast({ type: 'emote', fromId: client.id, fromName: client.player.name, emote: msg.emote });
+    return;
+  }
+
+  if (msg.type === 'gm_auth') {
+    sendWs(client, { type: 'gm_result', action: 'auth', ok: gmTokenOk(client, msg.token) });
+    return;
+  }
+  if (msg.type === 'gm_broadcast') {
+    if (!gmTokenOk(client, msg.token)) { sendWs(client, { type: 'gm_result', action: 'broadcast', ok: false, reason: 'bad_token' }); return; }
+    const text = sanitizeText(msg.text, 60);
+    if (!text) return;
+    const chk = checkText(text); // GM 广播同样过敏感词拦截
+    if (!chk.ok) { logContentHit(client, 'gm_broadcast', chk.category, text); sendWs(client, { type: 'gm_result', action: 'broadcast', ok: false, reason: 'content' }); return; }
+    broadcast({ type: 'radio', fromId: 'gm', fromName: '系统公告', text: `📣 系统公告：${text}` });
+    sendWs(client, { type: 'gm_result', action: 'broadcast', ok: true });
+    return;
+  }
+  if (msg.type === 'gm_billboard') {
+    if (!gmTokenOk(client, msg.token)) { sendWs(client, { type: 'gm_result', action: 'billboard', ok: false, reason: 'bad_token' }); return; }
+    const bb = worldState.billboards.find(b => b.id === msg.id) || worldState.billboards.find(b => b.id === 'bb_jiefangxi');
+    const text = sanitizeText(msg.text, 28);
+    if (!bb || !text) return;
+    const chk = checkText(text);
+    if (!chk.ok) { logContentHit(client, 'gm_billboard', chk.category, text); sendWs(client, { type: 'gm_result', action: 'billboard', ok: false, reason: 'content' }); return; }
+    bb.tag = '🔥 GM包屏'; // 气艇横幅认 🔥 标签同步显示
+    bb.text = text; bb.gold = true; bb.owner = 'GM';
+    scheduleSave();
+    broadcast({ type: 'billboards_update', billboards: worldState.billboards });
+    broadcast({ type: 'radio', fromId: 'gm', fromName: '系统公告', text: `📺 GM 包下【${bb.name}】+气艇横幅：“${text}”` });
+    sendWs(client, { type: 'gm_result', action: 'billboard', ok: true });
+    return;
+  }
+
+  if (msg.type === 'gm_clear_lottery') {
+    if (!gmTokenOk(client, msg.token)) { sendWs(client, { type: 'gm_result', action: 'lottery', ok: false, reason: 'bad_token' }); return; }
+    client._lotteryDay = ''; client._lotteryCount = 0;
+    sendWs(client, { type: 'gm_result', action: 'lottery', ok: true });
+    return;
+  }
+  if (msg.type === 'lottery_buy' && client.player) {
+    if (rateLimited(client, 'lottery', 1200)) return;
+    const day = new Date().toDateString();
+    if (client._lotteryDay !== day) { client._lotteryDay = day; client._lotteryCount = 0; }
+    if ((client._lotteryCount || 0) >= LOTTERY.dailyLimit) {
+      sendWs(client, { type: 'lottery_result', ok: false, reason: 'daily_limit', remaining: 0, pool: worldState.lotteryPool });
+      return;
+    }
+    if (!charge(client, 'lottery', msg.money)) return; // 服务端记账扣票价
+    client._lotteryCount = (client._lotteryCount || 0) + 1;
+    worldState.lotteryPool += LOTTERY.poolPerTicket;
+    // 服务端加密随机开奖，客户端改不了奖
+    const roll = crypto.randomInt(0, 100000) / 1000; // 0-100
+    let acc = 0, prize = 0, jackpot = false;
+    for (const [amt, pct] of LOTTERY.tiers) {
+      acc += pct;
+      if (roll < acc) { if (amt === 'jackpot') { jackpot = true; prize = worldState.lotteryPool; } else prize = amt; break; }
+    }
+    if (jackpot) {
+      worldState.lotteryPool = LOTTERY.poolSeed;
+      broadcast({ type: 'radio', fromId: 'gm', fromName: '系统公告',
+        text: `🎉🎉 恭喜【${client.player.name}】刮中长沙幸运刮刮乐头奖 ¥${prize.toLocaleString()} 游戏币，一夜成富翁！奖池重置 ¥${LOTTERY.poolSeed.toLocaleString()}，下一位就是你！` });
+    } else if (prize >= 500) {
+      broadcast({ type: 'radio', fromId: 'gm', fromName: '系统公告',
+        text: `🎟️ 恭喜【${client.player.name}】刮刮乐中奖 ¥${prize} 游戏币！头奖池已累积 ¥${worldState.lotteryPool.toLocaleString()}` });
+    }
+    scheduleSave();
+    sendWs(client, { type: 'lottery_result', ok: true, prize, jackpot,
+      remaining: LOTTERY.dailyLimit - client._lotteryCount, pool: worldState.lotteryPool });
+    broadcast({ type: 'lottery_pool', pool: worldState.lotteryPool });
     return;
   }
 
