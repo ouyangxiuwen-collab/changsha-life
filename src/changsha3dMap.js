@@ -123,6 +123,9 @@ export class ChangshaLowPolyWorld {
     this.clickTargets = []; // 广告牌/巨幕/屏带可点网格（含边框背板，点边也命中）
     this._placementRegistry = []; // 广告牌/路灯/招牌等落位注册表，OSM 加载后统一校验不进建筑轮廓
     this._buildingFootprints = null;
+    this._christmasOccluders = []; // 圣诞标签遮挡楼体包围盒
+    this._pinOccluders = [];       // 全部标记遮挡楼体包围盒（节流判定）
+    this._pinOccAt = 0;
     this.placementAudit = null;
     this.pinAnchors = [];
     this.districtMeshes = {};
@@ -143,6 +146,7 @@ export class ChangshaLowPolyWorld {
     this.buildLedScreens();
     this.buildAirship();
     this.buildChristmasTree(); // IFS楼下巨型圣诞树（留言球服务端同步）
+    this.buildChangyaSchool(); // 地图最北边长雅中学
     this.buildNeonSigns();
     this.buildRiverReflections();
     this.buildBridgeLights();
@@ -289,7 +293,7 @@ export class ChangshaLowPolyWorld {
     this.sun = new THREE.DirectionalLight(0xfff6ea, 3.0);
     this.sun.castShadow = true;
     // 2048×2048 阴影贴图（流畅档 1024），阴影相机跟随镜头焦点并做纹素对齐，旋转不闪烁
-    const shadowSize = this._quality >= 1 ? 1024 : 2048;
+    const shadowSize = this._quality >= 1 ? 1024 : (this.isMobile ? 1536 : 2048);
     this.sun.shadow.mapSize.set(shadowSize, shadowSize);
     this.sun.shadow.camera.near = 30;
     this.sun.shadow.camera.far = 230;
@@ -318,8 +322,8 @@ export class ChangshaLowPolyWorld {
   _applyPixelRatio(w, h) {
     // 清晰度优先：DPR 上限 2，同时限制总像素防手机过热掉帧；降档时收紧像素预算
     const q = this._quality || 0;
-    const dpr = Math.min(window.devicePixelRatio || 1, q === 2 ? 1.25 : q === 1 ? 1.6 : 2);
-    const cap = (this.isMobile ? 2600000 : 4200000) * (q === 2 ? 0.42 : q === 1 ? 0.62 : 1);
+    const dpr = Math.min(window.devicePixelRatio || 1, q === 2 ? 1.15 : q === 1 ? 1.4 : (this.isMobile ? 1.75 : 2));
+    const cap = (this.isMobile ? 2000000 : 4200000) * (q === 2 ? 0.40 : q === 1 ? 0.60 : 1);
     const scale = Math.sqrt(cap / Math.max(1, w * h));
     this.renderer.setPixelRatio(Math.max(1, Math.min(dpr, scale)));
   }
@@ -330,11 +334,12 @@ export class ChangshaLowPolyWorld {
     if (tier === this._quality || this._softwareGL) return;
     this._quality = tier;
     this._qualityChangedAt = performance.now();
-    const shadowSize = tier >= 1 ? 1024 : 2048;
+    const shadowSize = tier >= 2 ? 768 : tier >= 1 ? 1024 : (this.isMobile ? 1536 : 2048);
     if (this.sun && this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);
       if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     }
+    if (this.sun) this.sun.castShadow = tier < 2; // 省电档关阴影投影
     if (this.post) this.post.uniforms.grainAmt.value = tier >= 2 ? 0 : 0.0035;
     this.resize();
     if (this.callbacks.onQuality) { try { this.callbacks.onQuality(tier); } catch {} }
@@ -344,11 +349,11 @@ export class ChangshaLowPolyWorld {
     if (this._softwareGL || document.hidden) { this._lastFrameAt = now; return; }
     if (this._lastFrameAt) { this._fpsTime += now - this._lastFrameAt; this._fpsFrames++; }
     this._lastFrameAt = now;
-    if (this._fpsFrames < 110) return; // 约每 2 秒评估一次
+    if (this._fpsFrames < 90) return; // 约每 2 秒评估一次
     const fps = this._fpsFrames * 1000 / Math.max(1, this._fpsTime);
     this._fpsFrames = 0; this._fpsTime = 0;
     if (now - this._qualityChangedAt < 5000) return; // 加载期抖动不触发降档
-    if (fps < 27 && this._quality < 2) this.applyQuality(this._quality + 1);
+    if (fps < 32 && this._quality < 2) this.applyQuality(this._quality + 1);
     else if (fps > 57 && this._quality > 0 && now - this._qualityChangedAt > 14000) this.applyQuality(this._quality - 1);
   }
 
@@ -369,8 +374,8 @@ export class ChangshaLowPolyWorld {
     const pr = this.renderer.getPixelRatio();
     const depthTexture = new THREE.DepthTexture(Math.floor(w * pr), Math.floor(h * pr));
     const rt = new THREE.WebGLRenderTarget(Math.floor(w * pr), Math.floor(h * pr), {
-      type: THREE.HalfFloatType,
-      samples: this.isMobile ? 2 : 4,
+      type: (this.isMobile && (this._quality || 0) >= 1) ? THREE.UnsignedByteType : THREE.HalfFloatType,
+      samples: this.isMobile ? ((this._quality || 0) >= 1 ? 0 : 2) : 4,
       depthTexture,
       depthBuffer: true,
       stencilBuffer: false
@@ -536,6 +541,17 @@ export class ChangshaLowPolyWorld {
             wrap.add(model);
             this.scene.add(wrap);
             this.districtMeshes[id] = wrap;
+            if (id === 'ifs') { // 双塔/裙楼包围盒：镜头转到楼后时标签隐藏
+              wrap.updateMatrixWorld(true);
+              wrap.traverse(c => {
+                if (!c.isMesh) return;
+                const bb = new THREE.Box3().setFromObject(c);
+                if (bb.max.y - bb.min.y > 2.5 && isFinite(bb.min.x)) {
+                  const ob = { minX: bb.min.x, maxX: bb.max.x, minY: bb.min.y, maxY: bb.max.y, minZ: bb.min.z, maxZ: bb.max.z };
+                  this._christmasOccluders.push(ob); this._pinOccluders.push(ob);
+                }
+              });
+            }
           }
           glbDone();
         }, undefined, () => glbDone());
@@ -831,6 +847,12 @@ export class ChangshaLowPolyWorld {
           else targetH = Math.max(1.5, Math.min(5.4, b.h));
           const safeH = Math.min(targetH, Math.max(1.15, minDim * 4.6));
           const y1 = y0 + safeH;
+          if (y1 > 2.8) { // 楼体包围盒登记：标记/标签遮挡判定
+            const ix = Math.min(0.10, bw * 0.06), iz = Math.min(0.10, bd * 0.06);
+            const box = { minX: minX + ix, maxX: maxX - ix, minY: 0, maxY: y1, minZ: minZ + iz, maxZ: maxZ - iz };
+            this._pinOccluders.push(box);
+            if (y1 > 3.5 && Math.hypot(cx - 5.6, cz - 12.8) < 34) this._christmasOccluders.push(box);
+          }
 
           // 逐栋色差：真实航拍里每栋楼的明度/冷暖都不同，打破整齐划一的渲染感
           const tintV = 0.90 + hash1 * 0.14;
@@ -2250,6 +2272,174 @@ export class ChangshaLowPolyWorld {
 
   }
 
+  // ---- 长雅中学（地图最北边，2026-12-18新增）----
+  // 外形参考真实校园照片：红褐砖教学楼/弧形连廊/校门砖柱黑底金字竖牌/弧形雨棚+红灯笼。
+  // 只借形，贴图程序化重绘，不用摄影原图。
+  buildChangyaSchool() {
+    const g = new THREE.Group();
+    g.position.set(8, 0, -59);
+    const click = (m) => { m.userData.clickMeta = { type: 'changya' }; this.clickTargets.push(m); return m; };
+    const brickTex = (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      const x = c.getContext('2d');
+      x.fillStyle = '#8a4a38'; x.fillRect(0, 0, 256, 256);
+      let seed = 2013; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+      for (let row = 0; row < 16; row++) for (let col = 0; col < 8; col++) {
+        const off = row % 2 ? 16 : 0;
+        x.fillStyle = `rgb(${128 + rnd() * 36 | 0},${66 + rnd() * 18 | 0},${48 + rnd() * 14 | 0})`;
+        x.fillRect(col * 32 + off - 16 + 1, row * 16 + 1, 30, 14);
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 2);
+      t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const brickMat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.9 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xe8e0d0, roughness: 0.85 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.7 });
+    const box = (w, h, d, mat, x, y, z) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
+      g.add(m); return m;
+    };
+    const pad = box(20, 0.22, 14, new THREE.MeshStandardMaterial({ color: 0xb9b3a4, roughness: 0.95 }), 0, 0.11, 0);
+    pad.castShadow = false; click(pad);
+    box(20, 0.26, 1.1, new THREE.MeshStandardMaterial({ color: 0x5d8a4c, roughness: 0.95 }), 0, 0.13, -6.4).castShadow = false;
+    const m4 = new THREE.Matrix4();
+    const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.09, 0.85, 0.09), darkMat, 90);
+    let pi = 0;
+    for (let x = -9.8; x <= 9.8 && pi < 88; x += 0.85) {
+      if (Math.abs(x) > 2.0) { m4.makeTranslation(x, 0.55, 6.9); posts.setMatrixAt(pi++, m4); }
+      m4.makeTranslation(x, 0.55, -6.9); posts.setMatrixAt(pi++, m4);
+    }
+    posts.count = pi; g.add(posts);
+    box(7.6, 0.07, 0.07, darkMat, -5.9, 0.92, 6.9); box(7.6, 0.07, 0.07, darkMat, 5.9, 0.92, 6.9);
+    box(19.8, 0.07, 0.07, darkMat, 0, 0.92, -6.9);
+    // 主教学楼5层红褐砖 + 弧形连廊
+    click(box(13.5, 4.4, 3.0, brickMat, -1.5, 2.42, -4.6));
+    box(13.9, 0.28, 3.4, trimMat, -1.5, 4.76, -4.6);
+    box(13.9, 0.5, 3.4, new THREE.MeshStandardMaterial({ color: 0x6e3b2c, roughness: 0.9 }), -1.5, 0.47, -4.6);
+    const curve = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.35, 2.35, 4.4, 20, 1, true, Math.PI * 0.08, Math.PI * 0.84),
+      new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.9, side: THREE.DoubleSide }));
+    curve.scale.set(1.55, 1, 0.62); curve.position.set(-1.5, 2.42, -3.05);
+    curve.castShadow = true; g.add(click(curve));
+    for (let f = 0; f < 4; f++) {
+      const rail = new THREE.Mesh(new THREE.TorusGeometry(2.38, 0.045, 6, 28, Math.PI * 0.84), trimMat);
+      rail.scale.set(1.55, 0.62, 1); rail.rotation.x = Math.PI / 2; rail.rotation.z = Math.PI * 0.08;
+      rail.position.set(-1.5, 1.35 + f * 1.02, -3.05); g.add(rail);
+    }
+    click(box(3.0, 3.6, 6.5, brickMat, -8.2, 2.02, -1.6));
+    box(3.4, 0.24, 6.9, trimMat, -8.2, 3.94, -1.6);
+    click(box(3.4, 4.0, 5.2, brickMat, 7.9, 2.22, -3.4));
+    box(3.8, 0.24, 5.6, trimMat, 7.9, 4.34, -3.4);
+    click(box(3.6, 1.9, 3.0, new THREE.MeshStandardMaterial({ color: 0xd8cfc0, roughness: 0.85 }), 7.9, 1.17, 0.6));
+    const gymRoof = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 5.7, 18, 1, false, 0, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0x7a4a3a, roughness: 0.8, side: THREE.DoubleSide }));
+    gymRoof.rotation.z = Math.PI / 2; gymRoof.rotation.y = Math.PI / 2;
+    gymRoof.scale.set(0.68, 1, 0.45); gymRoof.position.set(7.9, 2.12, 0.6);
+    gymRoof.castShadow = true; g.add(gymRoof);
+    const wins = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.44, 0.5),
+      new THREE.MeshBasicMaterial({ color: 0x9fc0d4 }), 130);
+    let wi = 0;
+    for (let f = 0; f < 5; f++) for (let i = 0; i < 14 && wi < 130; i++) {
+      m4.makeTranslation(-7.6 + i * 0.94, 0.95 + f * 0.86, -3.08); wins.setMatrixAt(wi++, m4);
+    }
+    for (let f = 0; f < 4; f++) for (let i = 0; i < 6 && wi < 128; i++) {
+      m4.makeRotationY(Math.PI / 2).setPosition(-6.68, 0.95 + f * 0.86, -4.2 + i * 1.02); wins.setMatrixAt(wi++, m4);
+      m4.makeRotationY(-Math.PI / 2).setPosition(6.18, 0.95 + f * 0.86, -5.4 + i * 0.82); wins.setMatrixAt(wi++, m4);
+    }
+    wins.count = wi; g.add(wins);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.86),
+      new THREE.MeshBasicMaterial({ map: this.makeFlatText('长 雅 中 学', 512, 96, '#5c2e20', '#ffd98a', 62) }));
+    sign.position.set(-1.5, 4.25, -1.28); g.add(sign);
+    // 操场跑道
+    const trackTex = (() => {
+      const c = document.createElement('canvas'); c.width = 512; c.height = 320;
+      const x = c.getContext('2d');
+      x.fillStyle = '#b5503c'; x.fillRect(0, 0, 512, 320);
+      x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 3;
+      for (let i = 0; i < 4; i++) { x.beginPath(); x.roundRect(18 + i * 22, 18 + i * 22, 476 - i * 44, 284 - i * 44, 90); x.stroke(); }
+      x.fillStyle = '#4e9a4e'; x.beginPath(); x.roundRect(106, 106, 300, 108, 40); x.fill();
+      x.strokeStyle = '#fff'; x.strokeRect(126, 122, 260, 76);
+      x.beginPath(); x.moveTo(256, 122); x.lineTo(256, 198); x.stroke();
+      x.beginPath(); x.arc(256, 160, 26, 0, 7); x.stroke();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const track = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 5.2),
+      new THREE.MeshStandardMaterial({ map: trackTex, roughness: 0.95 }));
+    track.rotation.x = -Math.PI / 2; track.position.set(1.4, 0.24, 3.7);
+    track.receiveShadow = true; g.add(click(track));
+    const court = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 3.2),
+      new THREE.MeshStandardMaterial({ color: 0x3a6ea8, roughness: 0.9 }));
+    court.rotation.x = -Math.PI / 2; court.position.set(-6.8, 0.24, 4.6);
+    court.receiveShadow = true; g.add(click(court));
+    // 国旗台
+    box(1.7, 0.32, 1.1, trimMat, -4.3, 0.38, 4.9);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 3.6, 8),
+      new THREE.MeshStandardMaterial({ color: 0xc0c6cc, metalness: 0.7, roughness: 0.3 }));
+    pole.position.set(-4.3, 2.3, 4.9); g.add(pole);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.7),
+      new THREE.MeshBasicMaterial({ color: 0xd92323, side: THREE.DoubleSide }));
+    flag.position.set(-3.75, 3.72, 4.9); g.add(flag);
+    this._changyaFlag = flag;
+    // 校门：砖柱+黑底金字竖牌+弧形雨棚+红灯笼+伸缩门
+    box(0.85, 2.5, 0.85, brickMat, -1.9, 1.47, 6.9);
+    box(0.85, 2.5, 0.85, brickMat, 1.9, 1.47, 6.9);
+    const vTex = (() => {
+      const c = document.createElement('canvas'); c.width = 128; c.height = 512;
+      const x = c.getContext('2d');
+      x.fillStyle = '#14161a'; x.fillRect(0, 0, 128, 512);
+      x.strokeStyle = '#c9a24d'; x.lineWidth = 5; x.strokeRect(7, 7, 114, 498);
+      x.fillStyle = '#e8c877'; x.font = '900 76px "PingFang SC","Microsoft YaHei",sans-serif';
+      x.textAlign = 'center'; x.textBaseline = 'middle';
+      '长雅中学'.split('').forEach((ch, i) => x.fillText(ch, 64, 78 + i * 118));
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    })();
+    const vSign = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 2.3), new THREE.MeshBasicMaterial({ map: vTex }));
+    vSign.position.set(1.9, 1.5, 7.34); g.add(click(vSign));
+    const slatMat = new THREE.MeshStandardMaterial({ color: 0x9a6a48, roughness: 0.8 });
+    for (let i = 0; i < 5; i++) { // 弧形格栅雨棚：5片斜板拼弧
+      const a = (i - 2) * 0.30;
+      const slat = box(4.7, 0.07, 0.42, slatMat, 0, 2.86 - Math.abs(i - 2) * 0.13, 6.9 + Math.sin(a) * 1.15);
+      slat.rotation.x = -a;
+    }
+    const lanternMat = new THREE.MeshBasicMaterial({ color: 0xe23b2e });
+    [-1.5, 1.5].forEach(lx => {
+      const lan = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), lanternMat);
+      lan.scale.y = 0.85; lan.position.set(lx, 2.28, 7.25); g.add(lan);
+    });
+    this.ledMats.push(lanternMat);
+    const gateBars = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 1.15, 0.05),
+      new THREE.MeshStandardMaterial({ color: 0x3a3f46, metalness: 0.5, roughness: 0.4 }), 26);
+    for (let i = 0; i < 26; i++) { m4.makeTranslation(-1.45 + i * 0.116, 0.8, 6.9); gateBars.setMatrixAt(i, m4); }
+    g.add(gateBars);
+    box(3.1, 0.08, 0.08, darkMat, 0, 1.4, 6.9);
+    // 绿化合批
+    const treePos = [[-9, 5.8], [-5.5, 6.2], [5.5, 6.2], [9, 5.8], [-9.2, -5.8], [9.2, -6], [-4.5, 0.5], [3.8, -0.6], [-9.2, 1.5], [9.3, 4.8]];
+    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.1, 0.8, 6),
+      new THREE.MeshStandardMaterial({ color: 0x5a4230, roughness: 0.95 }), treePos.length);
+    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.62, 1),
+      new THREE.MeshStandardMaterial({ color: 0x3e7a3c, flatShading: true, roughness: 0.92 }), treePos.length);
+    treePos.forEach(([tx, tz], i) => {
+      m4.makeTranslation(tx, 0.62, tz); trunks.setMatrixAt(i, m4);
+      m4.makeScale(1, 1.15, 1).setPosition(tx, 1.45, tz); crowns.setMatrixAt(i, m4);
+    });
+    crowns.castShadow = true;
+    g.add(trunks, crowns);
+    g.traverse(o => { // 小构件不投阴影，省阴影通道drawCall
+      if (o.isMesh && o.geometry) {
+        o.geometry.computeBoundingSphere();
+        if ((o.geometry.boundingSphere?.radius || 0) < 0.95) o.castShadow = false;
+      }
+    });
+    this.scene.add(g);
+    this.districtMeshes.changya = g;
+    this._changyaSchool = { x: 8, z: -59, group: g };
+    [[-1.5, -4.6, 13.5, 4.8, 3.0], [-8.2, -1.6, 3.0, 3.9, 6.5], [7.9, -3.4, 3.4, 4.4, 5.2]].forEach(([lx, lz, w, h, d]) => {
+      this._pinOccluders.push({ minX: 8 + lx - w / 2, maxX: 8 + lx + w / 2, minY: 0, maxY: h, minZ: -59 + lz - d / 2, maxZ: -59 + lz + d / 2 });
+    });
+  }
+
   updateChristmasBalls(list) {
     this._pendingChristmasBalls = Array.isArray(list) ? list : [];
     const mesh = this._christmasMsgBalls;
@@ -2324,7 +2514,95 @@ export class ChangshaLowPolyWorld {
     return animating;
   }
 
-  // 名字标签：HTML浮层始终面向镜头；只显示朝向镜头、最近挂的一批，贪心防重叠，远处全隐藏
+  // 通用锚点遮挡：楼体包围盒+圣诞树冠；锚点所在楼体本身不算遮挡
+  _anchorOccluded(x, y, z) {
+    const cam = this.camera.position;
+    const vx = x - cam.x, vy = y - cam.y, vz = z - cam.z;
+    const dist = Math.hypot(vx, vy, vz) || 1;
+    for (const b of (this._pinOccluders || [])) {
+      if (x > b.minX - 0.3 && x < b.maxX + 0.3 && y > b.minY - 0.3 && y < b.maxY + 0.3 && z > b.minZ - 0.3 && z < b.maxZ + 0.3) continue;
+      if (b.maxX < Math.min(cam.x, x) || b.minX > Math.max(cam.x, x) ||
+          b.maxZ < Math.min(cam.z, z) || b.minZ > Math.max(cam.z, z) || b.maxY < Math.min(cam.y, y)) continue;
+      let t0 = 0, t1 = 1, hit = true;
+      const axes = [[cam.x, vx, b.minX, b.maxX], [cam.y, vy, b.minY, b.maxY], [cam.z, vz, b.minZ, b.maxZ]];
+      for (const [o, d, mn, mx] of axes) {
+        if (Math.abs(d) < 1e-9) { if (o < mn || o > mx) { hit = false; break; } continue; }
+        let ta = (mn - o) / d, tb = (mx - o) / d;
+        if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        if (t0 > t1) { hit = false; break; }
+      }
+      if (hit && t0 * dist < dist - 1.2 && t1 > 0) return true;
+    }
+    const tree = this._christmasTree;
+    if (tree && this._christmasCanopy) {
+      const { bot, top } = this._christmasCanopy;
+      for (let k = 1; k < 12; k++) {
+        const t = k / 12;
+        if (t * dist > dist - 1.2) break;
+        const px = cam.x + vx * t, py = cam.y + vy * t, pz = cam.z + vz * t;
+        if (py < bot || py > top) continue;
+        const canopyR = this._christmasTierAt((py - bot) / (top - bot)) * 1.02 - 0.12;
+        if (Math.hypot(px - tree.x, pz - tree.z) < canopyR) return true;
+      }
+    }
+    return false;
+  }
+
+  // 留言球是否真被镜头看见：朝向 + 树冠锥体采样 + 楼体包围盒射线。
+  // 球在树后/楼后返回false，标签随之隐藏，绝不漂到树冠或楼面上冒充位置。
+  _christmasBallVisible(p) {
+    const tree = this._christmasTree, cam = this.camera.position;
+    const bx = tree.x + p.x, by = (p.curY ?? p.y), bz = tree.z + p.z;
+    const dx = cam.x - tree.x, dz = cam.z - tree.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    const facing = (Math.cos(p.a) * dx + Math.sin(p.a) * dz) / dl;
+    if (facing < 0.28) return { visible: false, facing }; // 侧面球中心藏在树冠轮廓后，标签会贴边漂移，不显示
+    const vx = bx - cam.x, vy = by - cam.y, vz = bz - cam.z;
+    const dist = Math.hypot(vx, vy, vz) || 1;
+    const { bot, top } = this._christmasCanopy;
+    for (let k = 1; k < 14; k++) {
+      const t = k / 14;
+      if (t * dist > dist - 0.85) break;
+      const px = cam.x + vx * t, py = cam.y + vy * t, pz = cam.z + vz * t;
+      if (py < bot || py > top) continue;
+      const canopyR = this._christmasTierAt((py - bot) / (top - bot)) * 1.02 - 0.12;
+      if (Math.hypot(px - tree.x, pz - tree.z) < canopyR) return { visible: false, facing };
+    }
+    for (const b of (this._christmasOccluders || [])) {
+      if (b.maxX < Math.min(cam.x, bx) || b.minX > Math.max(cam.x, bx) ||
+          b.maxZ < Math.min(cam.z, bz) || b.minZ > Math.max(cam.z, bz)) continue;
+      let t0 = 0, t1 = 1, hit = true;
+      const axes = [[cam.x, vx, b.minX, b.maxX], [cam.y, vy, b.minY, b.maxY], [cam.z, vz, b.minZ, b.maxZ]];
+      for (const [o, d, mn, mx] of axes) {
+        if (Math.abs(d) < 1e-9) { if (o < mn || o > mx) { hit = false; break; } continue; }
+        let ta = (mn - o) / d, tb = (mx - o) / d;
+        if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+        t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        if (t0 > t1) { hit = false; break; }
+      }
+      if (hit && t0 * dist < dist - 0.85 && t1 > 0) return { visible: false, facing };
+    }
+    return { visible: true, facing };
+  }
+
+  // 名字标签锚点：投影球心，标签中心与球心同屏x，底尖落在球顶上方数像素。
+  // 不用世界y+0.85投影——透视下竖线会斜，标签会横向漂离球体落到楼面上。
+  _christmasLabelAnchor(p, w, h) {
+    const tree = this._christmasTree;
+    const v = this._xmV1 || (this._xmV1 = new THREE.Vector3());
+    const bx = tree.x + p.x, by = (p.curY ?? p.y), bz = tree.z + p.z;
+    v.set(bx, by, bz).project(this.camera);
+    if (v.z > 1 || v.z < -1) return null;
+    const sx = (v.x * 0.5 + 0.5) * w, cy = (-v.y * 0.5 + 0.5) * h;
+    const e = this.camera.matrixWorld.elements;
+    const rWorld = 0.60 * (p.curS ?? p.s ?? 1);
+    v.set(bx + e[0] * rWorld, by + e[1] * rWorld, bz + e[2] * rWorld).project(this.camera);
+    const rPx = Math.abs((v.x * 0.5 + 0.5) * w - sx);
+    return { sx, sy: cy - rPx - 7, cy, rPx };
+  }
+
+  // 名字标签：只显示真看得见的球，贪心防重叠，远处全隐藏
   _updateChristmasLabels(w, h, now) {
     const wrap = document.getElementById('pins-overlay');
     const tree = this._christmasTree;
@@ -2332,54 +2610,47 @@ export class ChangshaLowPolyWorld {
       if (this._christmasLabelSel?.length) this._christmasLabelSel.forEach(s => { s.el.style.visibility = 'hidden'; });
       return;
     }
-    const v = this._projVec;
     const place = (sel) => {
       const p = this._christmasBallPos[sel.idx];
-      if (!p) { sel.el.style.visibility = 'hidden'; return; }
-      v.set(tree.x + p.x, (p.curY ?? p.y) + 0.85, tree.z + p.z).project(this.camera);
-      const sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h;
-      const on = v.z <= 1 && sx > -60 && sx < w + 60 && sy > -40 && sy < h + 40;
+      if (!p || this.zoomScale > 1.45 || !this._christmasBallVisible(p).visible) {
+        sel.el.style.visibility = 'hidden'; return;
+      }
+      const a = this._christmasLabelAnchor(p, w, h);
+      const halfW = sel.halfW || 40;
+      const on = a && a.sx - halfW >= 2 && a.sx + halfW <= w - 2 && a.sy >= 26 && a.sy <= h - 8;
       sel.el.style.visibility = on ? 'visible' : 'hidden';
-      if (on) sel.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
+      if (on) sel.el.style.transform = `translate3d(${a.sx.toFixed(1)}px,${a.sy.toFixed(1)}px,0) translate(-50%,-100%)`;
     };
-    if (now - this._christmasLabelAt < 160 && this._christmasLabelSel.length) {
+    if (now - this._christmasLabelAt < 120 && this._christmasLabelSel.length) {
       this._christmasLabelSel.forEach(place);
       return;
     }
     this._christmasLabelAt = now;
-    // 镜头太远（zoomScale大=拉远）时标签只会糊成一片，全隐藏；拉近才显示
     const maxShow = this.zoomScale > 1.45 ? 0 : this.zoomScale > 1.15 ? 8 : (w < 520 ? 16 : 24);
-    const cam = this.camera.position;
     const cands = [];
     if (maxShow > 0) {
       this._christmasBallsData.forEach((b, i) => {
         const p = this._christmasBallPos[i];
         if (!p) return;
-        // 只显示朝向镜头一侧的球（背面的不透过树显示）
-        const dx = cam.x - tree.x, dz = cam.z - tree.z;
-        const dl = Math.hypot(dx, dz) || 1;
-        const facing = (Math.cos(p.a) * dx + Math.sin(p.a) * dz) / dl;
+        const vis = this._christmasBallVisible(p);
+        if (!vis.visible) return;
+        const a = this._christmasLabelAnchor(p, w, h);
+        if (!a) return;
+        const name = String(b.name || '长沙市民').slice(0, 8);
+        const halfW = Math.min(66, 20 + name.length * 5.5);
+        if (a.sx - halfW < 2 || a.sx + halfW > w - 2 || a.sy < 26 || a.sy > h - 8) return;
         const fresh = this._christmasBallAnim.has(b.id) ? 2 : 0;
-        if (facing < 0.12 && !fresh) return;
-        v.set(tree.x + p.x, (p.curY ?? p.y) + 0.85, tree.z + p.z).project(this.camera);
-        if (v.z > 1) return;
-        const sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h;
-        if (sx < 8 || sx > w - 8 || sy < 30 || sy > h - 60) return;
-        // 优先级：刚挂的 > 最近挂的(at大) > 正对镜头
-        cands.push({ idx: i, sx, sy, prio: fresh * 1e13 + (b.at || i) + facing * 1e6 });
+        cands.push({ idx: i, sx: a.sx, sy: a.sy, halfW, prio: fresh * 1e13 + (b.at || i) + vis.facing * 1e6 });
       });
       cands.sort((a, b2) => b2.prio - a.prio);
     }
     const picked = [], rects = [];
     for (const c of cands) {
       if (picked.length >= maxShow) break;
-      const name = String(this._christmasBallsData[c.idx].name || '长沙市民');
-      const halfW = Math.min(64, 16 + name.length * 6);
-      const rect = { x0: c.sx - halfW, x1: c.sx + halfW, y0: c.sy - 24, y1: c.sy };
+      const rect = { x0: c.sx - c.halfW, x1: c.sx + c.halfW, y0: c.sy - 24, y1: c.sy };
       if (rects.some(r => rect.x0 < r.x1 && rect.x1 > r.x0 && rect.y0 < r.y1 && rect.y1 > r.y0)) continue;
       rects.push(rect); picked.push(c);
     }
-    // 标签DOM池复用，避免反复创建
     while (this._christmasLabels.length < picked.length) {
       const el = document.createElement('button');
       el.className = 'christmas-name-tag';
@@ -2396,13 +2667,14 @@ export class ChangshaLowPolyWorld {
     }
     this._christmasLabelSel = picked.map((c, k) => {
       const el = this._christmasLabels[k];
+      if (!el.isConnected) wrap.appendChild(el);
       const b = this._christmasBallsData[c.idx];
       const name = String(b.name || '长沙市民').slice(0, 8);
       const label = `🎄 ${name}`;
       if (el.textContent !== label) el.textContent = label;
       el.dataset.idx = String(c.idx);
       el.classList.toggle('fresh', this._christmasBallAnim.has(b.id));
-      return { el, idx: c.idx };
+      return { el, idx: c.idx, halfW: c.halfW };
     });
     this._christmasLabels.forEach((el, k) => { if (k >= picked.length) el.style.visibility = 'hidden'; });
     this._christmasLabelSel.forEach(place);
@@ -3706,6 +3978,7 @@ export class ChangshaLowPolyWorld {
       // 留言球光晕呼吸（夜里更亮）+ 挂球升起动画续帧
       if (this._christmasHaloMat) this._christmasHaloMat.opacity = (0.16 + 0.22 * night) * (0.8 + 0.2 * Math.sin(t * 2.6));
       if (this._christmasBallAnim?.size) this._layoutChristmasBalls(performance.now());
+      if (this._changyaFlag) this._changyaFlag.rotation.y = Math.sin(t * 2.4) * 0.22;
     }
     // 环境动态：水流、树冠风摆
     if (this.waterTex) { this.waterTex.offset.x = t * 0.009; this.waterTex.offset.y = Math.sin(t*0.35)*0.012 + t*0.0028; }
@@ -3875,32 +4148,62 @@ export class ChangshaLowPolyWorld {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     const v = this._projVec;
+    const nowMs0 = performance.now();
+    const occCheck = nowMs0 - (this._pinOccAt || 0) > 180; // 遮挡判定节流，拖动不卡
+    if (occCheck) this._pinOccAt = nowMs0;
+    const camDir = this._camDirVec || (this._camDirVec = new THREE.Vector3());
+    this.camera.getWorldDirection(camDir);
     for (const p of this.pinAnchors) {
       if (!p.el) continue;
       v.set(p.x, p.y, p.z).project(this.camera);
       const sx = (v.x * 0.5 + 0.5) * w;
       const sy = (-v.y * 0.5 + 0.5) * h;
-      const visible = v.z <= 1 && sx > -80 && sx < w + 80 && sy > -80 && sy < h + 80;
-      p.sx = sx; p.sy = sy; p.behind = v.z > 1; p.onScreen = visible;
+      const inFront = (p.x - this.camera.position.x) * camDir.x + (p.y - this.camera.position.y) * camDir.y + (p.z - this.camera.position.z) * camDir.z > 0;
+      const visible = inFront && v.z <= 1 && sx > -80 && sx < w + 80 && sy > -80 && sy < h + 80;
+      p.sx = sx; p.sy = sy; p.behind = !inFront; p.onScreen = visible;
       if (!visible) {
         if (p._vis !== false) { p.el.style.visibility = 'hidden'; p._vis = false; }
         continue;
       }
+      if (occCheck) {
+        const occ = this._anchorOccluded(p.x, p.y, p.z);
+        if (occ !== p._occ) { p._occ = occ; p.el.classList.toggle('pin-occluded', occ); }
+      }
       if (p._vis !== true) { p.el.style.visibility = 'visible'; p._vis = true; }
-      p.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
+      if (Math.abs(sx - (p._lsx ?? -999)) > 0.4 || Math.abs(sy - (p._lsy ?? -999)) > 0.4) {
+        p._lsx = sx; p._lsy = sy;
+        p.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
+      }
     }
     for (const rp of this.remotePlayers.values()) {
       if (!rp.el) continue;
-      v.set(rp.mesh.position.x, 2.95, rp.mesh.position.z).project(this.camera);
+      v.set(rp.mesh.position.x, 2.08, rp.mesh.position.z).project(this.camera);
       const sx = (v.x * 0.5 + 0.5) * w;
       const sy = (-v.y * 0.5 + 0.5) * h;
-      const visible = v.z <= 1 && sx > -80 && sx < w + 80 && sy > -80 && sy < h + 80;
+      const inFront = (rp.mesh.position.x - this.camera.position.x) * camDir.x + (2.08 - this.camera.position.y) * camDir.y + (rp.mesh.position.z - this.camera.position.z) * camDir.z > 0;
+      let visible = inFront && v.z <= 1 && sx > -80 && sx < w + 80 && sy > -80 && sy < h + 80;
+      if (visible && occCheck) rp._occ = this._anchorOccluded(rp.mesh.position.x, 1.5, rp.mesh.position.z);
+      if (rp._occ) visible = false; // 真人在楼后：标签隐藏，不穿楼显示
       if (!visible) {
         if (rp._vis !== false) { rp.el.style.visibility = 'hidden'; rp._vis = false; }
         continue;
       }
       if (rp._vis !== true) { rp.el.style.visibility = 'visible'; rp._vis = true; }
-      rp.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
+      if (Math.abs(sx - (rp._lsx ?? -999)) > 0.4 || Math.abs(sy - (rp._lsy ?? -999)) > 0.4) {
+        rp._lsx = sx; rp._lsy = sy;
+        rp.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
+      }
+    }
+    // 远景剔除（节流）：离镜头焦点太远的动态小物件不绘制
+    if (nowMs0 - (this._cullAt || 0) > 400) {
+      this._cullAt = nowMs0;
+      const fx = this.camTarget.x, fz = this.camTarget.z;
+      const cull = (mesh, r) => { if (mesh) mesh.visible = Math.hypot(mesh.position.x - fx, mesh.position.z - fz) < r; };
+      this.citizens.forEach(c => cull(c.mesh, 85));
+      this.cars.forEach(c => cull(c.mesh, 110));
+      this.boats.forEach(b => cull(b.mesh, 130));
+      this.clouds.forEach(c => cull(c, 170));
+      if (this._changyaSchool) cull(this._changyaSchool.group, 120);
     }
     // 圣诞树留言球名字标签（面向镜头、防重叠、远处隐藏）
     this._updateChristmasLabels(w, h, performance.now());
@@ -3911,7 +4214,7 @@ export class ChangshaLowPolyWorld {
       const age = (nowMs - b.born) / 2600;
       if (age >= 1) { b.el.remove(); this.emoteBubbles.splice(i, 1); continue; }
       const p = b.getPos() || { x: 0, z: 0 };
-      v.set(p.x, 3.35 + age * 0.9, p.z).project(this.camera);
+      v.set(p.x, 2.30 + age * 0.9, p.z).project(this.camera);
       const sx = (v.x * 0.5 + 0.5) * w;
       const sy = (-v.y * 0.5 + 0.5) * h;
       b.el.style.opacity = String(age < 0.75 ? 1 : 1 - (age - 0.75) / 0.25);

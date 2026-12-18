@@ -1,6 +1,6 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218i';
-import { MultiplayerClient } from './multiplayer.js?v=20261218i';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218j';
+import { MultiplayerClient } from './multiplayer.js?v=20261218j';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
 
@@ -698,6 +698,8 @@ function ensure3DWorld() {
       if (meta.type === 'billboard') {
         const bb = S.billboards.find(b => b.id === meta.id);
         if (bb) openBillboardSheet(bb);
+      } else if (meta.type === 'changya') {
+        openChangyaSheet();
       } else if (meta.type === 'christmas-tree') {
         openChristmasSheet();
       } else if (meta.type === 'christmas-ball') {
@@ -735,7 +737,8 @@ function pinGuardBillboard(e) {
 function buildPinsOverlay() {
   if (!world3d) return;
   const wrap = $('pins-overlay');
-  wrap.innerHTML = '';
+  // 只清街区/打卡/小游戏/NPC气泡；圣诞留言标签与真人玩家标签同在overlay，必须保留
+  wrap.querySelectorAll('.pin3d:not(.remote-player)').forEach(el => el.remove());
   const anchors = [];
 
   DISTRICTS.forEach(d => {
@@ -761,8 +764,34 @@ function buildPinsOverlay() {
       launchDistrictJob(d);
     };
     wrap.appendChild(btn);
-    anchors.push({ id: d.id, x: d.x, y: d.y, z: d.z, el: btn });
+    let ax = d.x, ay = d.y, az = d.z;
+    if (d.id === 'ifs') { ax = 8.85; ay = 17; az = 5.7; }              // 对齐IFS双塔模型中心，非GPS点
+    if (d.id === 'yuelu') { ax = -76; ay = 4.6; az = 39; }             // 爱晚亭视觉落位（GPS在地图外）
+    if (d.isHousing) {                                                  // 对齐实际建起的房子/大平层
+      const lv = S.houseLevel || (S.ownsHouse ? 1 : 0);
+      if (lv >= 2) { ax = d.x + 5.5; ay = 13.8; az = d.z + 20; }
+      else if (lv >= 1) { ax = d.x; ay = 4.8; az = d.z + 20; }
+    }
+    anchors.push({ id: d.id, x: ax, y: ay, z: az, el: btn });
   });
+
+  // 长雅中学（地图最北边，2026-12-18新增）：标记贴校门上方
+  {
+    const btn = document.createElement('button');
+    btn.className = 'pin3d';
+    btn.dataset.pinId = 'changya';
+    btn.innerHTML = `<div class="pin3d-dot">🏫</div><div class="pin3d-label">长雅中学</div>`;
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if (world3d && world3d.wasDragging) return;
+      if (pinGuardBillboard(e)) return;
+      world3d.movePlayerTo(8, -50.5);
+      mp.sendMove(8, -50.5);
+      openChangyaSheet();
+    };
+    wrap.appendChild(btn);
+    anchors.push({ id: 'changya', x: 8, y: 3.6, z: -52.1, el: btn });
+  }
 
   // 追加 7 大游客打卡景点 3D 气泡（粉色未打卡 / 金色已盖章）
   TOURIST_SPOTS.forEach(sp => {
@@ -827,6 +856,28 @@ function buildPinsOverlay() {
 
   world3d.setPinAnchors(anchors);
   world3d.updateDistrictVisuals(S.unlocked);
+}
+
+// 🏫 长雅中学（地图最北边）：介绍 + 每日打卡
+function openChangyaSheet() {
+  const today = new Date().toDateString();
+  const done = S.changyaStamp === today;
+  openSheet(`
+    <div class="sheet-title">🏫 长雅中学</div>
+    <div class="speech">长沙市长雅中学，2013年由百年雅礼与开福区合作创办的公办初级中学，真实校园在开福区北辰三角洲、浏阳河与湘江交汇处。游戏里把它安放在地图最北边：红褐砖教学楼、弧形连廊、校门黑底金字竖牌，都是照真实校园外形程序化重绘的。校训「公勤诚朴」，为学生终身发展奠基。</div>
+    <div class="btn-col">
+      <button class="btn-big" id="cy-stamp" ${done ? 'disabled' : ''}>${done ? '✅ 今日已打卡，明天再来' : '📸 校园打卡（心情+10）'}</button>
+      <button class="btn-ghost" id="cy-close">逛逛校园</button>
+    </div>`, body => {
+    const b = body.querySelector('#cy-stamp');
+    if (b && !done) b.onclick = () => {
+      S.changyaStamp = today;
+      S.mood = Math.min(100, (S.mood ?? 85) + 10);
+      save(); refresh(); openChangyaSheet();
+      toast('🏫 长雅中学打卡成功，心情+10');
+    };
+    body.querySelector('#cy-close').onclick = closeSheet;
+  });
 }
 
 // 📸 长沙游客打卡明信片 & 集章护照（集齐 7 枚奖 ¥300！）
