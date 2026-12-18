@@ -1,5 +1,5 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218d';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218f';
 import { MultiplayerClient } from './multiplayer.js?v=20261213d';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
@@ -171,6 +171,7 @@ const mp = new MultiplayerClient({
       if ($('ui-online-pill')) $('ui-online-pill').textContent = `在线${onlineCount}`;
     }
     if (msg.type === 'welcome') {
+      if (window.__gmAutoAuth) window.__gmAutoAuth(); // 刷新/重连后有令牌自动校验GM
       if (Array.isArray(msg.billboards) && msg.billboards.length) {
         S.billboards = msg.billboards;
         if (world3d) world3d.updateBillboards(S.billboards);
@@ -706,6 +707,15 @@ function ensure3DWorld() {
   }
 }
 
+// 气泡标记防挡：点气泡时若该位置实际命中广告牌/气艇，优先开广告面板不串任务
+function pinGuardBillboard(e) {
+  if (!world3d?.pickClickMeta) return false;
+  const meta = world3d.pickClickMeta(e.clientX, e.clientY);
+  if (meta?.type !== 'billboard') return false;
+  const bb = S.billboards.find(b => b.id === meta.id);
+  if (bb) { openBillboardSheet(bb); return true; }
+  return false;
+}
 function buildPinsOverlay() {
   if (!world3d) return;
   const wrap = $('pins-overlay');
@@ -725,6 +735,7 @@ function buildPinsOverlay() {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
+      if (pinGuardBillboard(e)) return;
       $('swipe-hint').style.opacity = '0';
       world3d.movePlayerTo(d.x, d.z + 2.5);
       mp.sendMove(d.x, d.z + 2.5);
@@ -747,6 +758,7 @@ function buildPinsOverlay() {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
+      if (pinGuardBillboard(e)) return;
       $('swipe-hint').style.opacity = '0';
       world3d.movePlayerTo(sp.x, sp.z + 2.2);
       mp.sendMove(sp.x, sp.z + 2.2);
@@ -767,6 +779,7 @@ function buildPinsOverlay() {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
+      if (pinGuardBillboard(e)) return;
       $('swipe-hint').style.opacity = '0';
       world3d.movePlayerTo(d.x, d.z + 2.5);
       mp.sendMove(d.x, d.z + 2.5);
@@ -786,6 +799,7 @@ function buildPinsOverlay() {
     btn.onclick = (e) => {
       e.stopPropagation();
       if (world3d && world3d.wasDragging) return;
+      if (pinGuardBillboard(e)) return;
       $('swipe-hint').style.opacity = '0';
       world3d.movePlayerTo(wuyiD.x - 3, wuyiD.z + 2.5);
       mp.sendMove(wuyiD.x - 3, wuyiD.z + 2.5);
@@ -1430,21 +1444,31 @@ function openHouseSheet() {
     });
 }
 
+window.__openBillboard = (id) => { const bb = S.billboards.find(b => b.id === id); if (bb) openBillboardSheet(bb); };
 function openBillboardSheet(bb) {
   tutEvent('rich-open');
-  const isGm = typeof gmAuthed !== 'undefined' && gmAuthed && !!gmToken();
+  let isGm = typeof gmAuthed !== 'undefined' && gmAuthed && !!gmToken();
+  const hasGmToken = !!gmToken();
   openSheet(`
     <div class="sheet-title">📢 ${esc(bb.name)}</div>
     <div class="speech"><b>当前 3D 巨幕播放：</b><br>${esc(bb.text)}</div>
     <input id="bb-input" class="name-input" maxlength="24" placeholder="输入你想投到 3D 巨幕的话（24字内）" style="margin-bottom:12px" />
     <div class="btn-col">
-      <button class="btn-big" id="bb-buy" ${!isGm && S.money < 150 ? 'disabled' : ''}>${isGm ? '🛠️ GM 免费投放这块巨幕' : '150 游戏币包下这块 3D 巨幕'}</button>
+      <button class="btn-big" id="bb-buy" ${!isGm && !hasGmToken && S.money < 150 ? 'disabled' : ''}>${isGm ? '🛠️ GM 免费投放这块巨幕' : hasGmToken ? '🛠️ GM 免费投放这块巨幕（校验中）' : '150 游戏币包下这块 3D 巨幕'}</button>
       <button class="btn-ghost" id="bb-biz">💼 游戏内品牌合作（演示入口）</button>
     </div>`,
     body => {
-      body.querySelector('#bb-buy').onclick = () => {
+      const buyBtn = body.querySelector('#bb-buy');
+      const markGmBtn = () => { isGm = true; buyBtn.disabled = false; buyBtn.textContent = '🛠️ GM 免费投放这块巨幕'; };
+      if (!isGm && hasGmToken && window.__gmAutoAuth) window.__gmAutoAuth(ok => { if (ok) markGmBtn(); else { buyBtn.textContent = '150 游戏币包下这块 3D 巨幕'; } });
+      buyBtn.onclick = () => {
         const val = (body.querySelector('#bb-input').value || '').trim();
         if (!val) return toast('先写一句你想上大屏的话吧！');
+        if (!isGm && hasGmToken && window.__gmAutoAuth) { // 有令牌未校验：先自动校验再投，不直接拦
+          toast('🛠️ GM 校验中…');
+          window.__gmAutoAuth(ok => { if (ok) { markGmBtn(); buyBtn.onclick(); } else toast('🚫 GM 令牌已失效，请连点身份牌5次重新激活'); });
+          return;
+        }
         if (isGm) {
           if (!gmSend({ type: 'gm_billboard', id: bb.id, text: val })) return toast('⚠️ 未连接服务器，GM 投放需联网校验');
           bb.text = val; bb.tag = '🔥 GM包屏';
@@ -2947,18 +2971,31 @@ const GM_TOKEN_KEY = 'changsha_gm_token';
 let gmAuthed = false;
 function gmToken() { try { return localStorage.getItem(GM_TOKEN_KEY) || ''; } catch { return ''; } }
 function gmSend(obj) { return mp.send({ ...obj, token: gmToken() }); }
+let gmAuthCallbacks = [];
+let gmAuthIntent = 'silent'; // panel=连点入口要开面板；silent=刷新自动校验不开面板（默认silent，入口显式设panel）
+window.__gmAutoAuth = (cb) => {
+  if (gmAuthed && gmToken()) { if (cb) cb(true); return; }
+  if (!gmToken()) { if (cb) cb(false); return; }
+  if (cb) gmAuthCallbacks.push(cb);
+  if (!mp.connected) return; // 等 welcome 时再发
+  if (gmAuthIntent !== 'panel') gmAuthIntent = 'silent';
+  gmSend({ type: 'gm_auth' });
+};
 window.__gmOnResult = (msg) => {
   if (msg.action === 'auth') {
     gmAuthed = !!msg.ok;
-    if (msg.ok) { toast('🛠️ GM 已激活'); openGmPanel(); }
-    else { try { localStorage.removeItem(GM_TOKEN_KEY); } catch {} toast('🚫 GM 令牌错误'); }
+    const cbs = gmAuthCallbacks; gmAuthCallbacks = [];
+    const intent = gmAuthIntent; gmAuthIntent = 'silent';
+    if (msg.ok) { if (intent === 'panel') { toast('🛠️ GM 已激活'); openGmPanel(); } }
+    else { try { localStorage.removeItem(GM_TOKEN_KEY); } catch {} if (intent === 'panel') toast('🚫 GM 令牌错误'); }
+    cbs.forEach(cb => { try { cb(!!msg.ok); } catch {} });
   } else if (msg.ok) toast(msg.action === 'broadcast' ? '📣 全城广播已发送' : msg.action === 'lottery' ? '🎟️ 彩票每日限购已清除' : '📺 免费包屏+气艇横幅已生效');
   else toast(msg.reason === 'content' ? '🚫 内容含不合规词汇，已拦截' : '🚫 GM 令牌错误/被锁定，稍后再试');
 };
 function gmActivate(token) {
   try { localStorage.setItem(GM_TOKEN_KEY, token.trim()); } catch {}
   if (!mp.connected) { toast('⚠️ 未连接服务器，GM 广播/包屏需联网校验'); gmAuthed = false; openGmPanel(); return; }
-  gmSend({ type: 'gm_auth' });
+  gmAuthIntent = 'panel'; gmSend({ type: 'gm_auth' });
 }
 function openGmPanel() {
   const localNote = gmAuthed ? '已通过服务端校验' : '未联网校验（本地功能可用，广播/包屏需校验）';
@@ -3017,7 +3054,7 @@ function openGmPanel() {
   });
 }
 function gmEntry() {
-  if (gmToken()) { if (mp.connected) gmSend({ type: 'gm_auth' }); else openGmPanel(); return; }
+  if (gmToken()) { if (mp.connected) { gmAuthIntent = 'panel'; gmSend({ type: 'gm_auth' }); } else openGmPanel(); return; }
   openSheet(`
     <div class="sheet-title">🛠️ GM 激活</div>
     <div class="btn-col">
