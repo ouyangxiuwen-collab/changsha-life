@@ -2173,17 +2173,33 @@ export class ChangshaLowPolyWorld {
     g.add(balls);
 
     // 留言球：服务端留言动态实例化（容量320），点球看留言；位置由slot确定性分布
+    // 球体明显大于装饰球(0.23→0.60)并带呼吸光晕，挂上去一眼看得到；名字标签走HTML浮层
     this._christmasBallCols = ballCols;
     this._christmasTierAt = tierAt;
     this._christmasCanopy = { bot: canopyBot, top: canopyTop };
-    const msgBalls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.46, 18, 14),
+    const msgBalls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.60, 20, 16),
       new THREE.MeshBasicMaterial({ color: 0xffffff }), 320);
     msgBalls.count = 0;
     msgBalls.userData.clickMeta = { type: 'christmas-ball', site };
     this.clickTargets.push(msgBalls);
     g.add(msgBalls);
     this._christmasMsgBalls = msgBalls;
+    // 光晕层：同位置放大透明球，叠加发光呼吸（不参与点击拾取，不挡广告牌/树）
+    const haloMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.30,
+      blending: THREE.AdditiveBlending, depthWrite: false });
+    const halos = new THREE.InstancedMesh(new THREE.SphereGeometry(0.92, 16, 12), haloMat, 320);
+    halos.count = 0;
+    halos.renderOrder = 4;
+    g.add(halos);
+    this._christmasHalos = halos;
+    this._christmasHaloMat = haloMat;
     this._christmasBallsData = [];
+    this._christmasBallPos = [];      // 每颗球的树内局部坐标 {x,y,z,s}
+    this._christmasBallAnim = new Map(); // id -> 挂球升起动画开始时刻(ms)
+    this._christmasKnownIds = null;   // 首批下发不播动画，之后新增才升起闪烁
+    this._christmasLabels = [];       // 名字标签DOM池
+    this._christmasLabelSel = [];     // 当前显示的标签 {el, idx}
+    this._christmasLabelAt = 0;
     if (this._pendingChristmasBalls) this.updateChristmasBalls(this._pendingChristmasBalls);
 
     // 底座礼物盒：18 个合批实例化 + 围栏立柱合批 + 两圈围栏环
@@ -2240,22 +2256,156 @@ export class ChangshaLowPolyWorld {
     if (!mesh) return;
     const balls = this._pendingChristmasBalls.slice(0, 320);
     this._christmasBallsData = balls;
-    const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    const col = new THREE.Color();
     const { bot, top } = this._christmasCanopy;
-    balls.forEach((b, i) => {
+    // 新增球（非首批下发）播升起+闪烁，让挂球的人当场看到自己的球
+    const now = performance.now();
+    if (this._christmasKnownIds) {
+      balls.forEach(b => {
+        if (b.id && !this._christmasKnownIds.has(b.id)) this._christmasBallAnim.set(b.id, now);
+      });
+    }
+    this._christmasKnownIds = new Set(balls.map(b => b.id).filter(Boolean));
+    this._christmasBallPos = balls.map((b, i) => {
       const slot = Number.isInteger(b.slot) ? b.slot : i;
       const t = 0.04 + ((slot * 0.6180339887) % 1) * 0.82;
       const y = bot + 1.2 + (top - bot - 2.0) * t;
       const a = slot * 2.39996 + 0.9;
-      const r = this._christmasTierAt(t) * 1.04 + 0.34;
-      const s = b.seed ? 1.05 : 1.0;
-      m4.makeScale(s, s, s).setPosition(Math.cos(a) * r, y, Math.sin(a) * r);
-      mesh.setMatrixAt(i, m4);
-      mesh.setColorAt(i, col.setHex(this._christmasBallCols[(b.color ?? slot) % this._christmasBallCols.length]));
+      const r = this._christmasTierAt(t) * 1.04 + 0.42;
+      return { x: Math.cos(a) * r, y, z: Math.sin(a) * r, s: b.seed ? 1.08 : 1.0, a };
+    });
+    balls.forEach((b, i) => {
+      const slot = Number.isInteger(b.slot) ? b.slot : i;
+      const hex = this._christmasBallCols[(b.color ?? slot) % this._christmasBallCols.length];
+      mesh.setColorAt(i, col.setHex(hex).multiplyScalar(1.25)); // 提亮，夜里醒目
+      if (this._christmasHalos) this._christmasHalos.setColorAt(i, col.setHex(hex));
     });
     mesh.count = balls.length;
-    mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    if (this._christmasHalos) {
+      this._christmasHalos.count = balls.length;
+      if (this._christmasHalos.instanceColor) this._christmasHalos.instanceColor.needsUpdate = true;
+    }
+    this._layoutChristmasBalls(now);
+    this._christmasLabelAt = 0; // 标签立即重选
+  }
+
+  // 按当前位置/动画进度写留言球与光晕矩阵；动画中返回true供animate续帧
+  _layoutChristmasBalls(now) {
+    const mesh = this._christmasMsgBalls;
+    if (!mesh || !this._christmasBallPos) return false;
+    const m4 = this._xmM4 || (this._xmM4 = new THREE.Matrix4());
+    let animating = false;
+    this._christmasBallPos.forEach((p, i) => {
+      const b = this._christmasBallsData[i];
+      let y = p.y, s = p.s, haloS = p.s;
+      const born = b && this._christmasBallAnim.get(b.id);
+      if (born) {
+        const k = (now - born) / 1800;
+        if (k >= 1) this._christmasBallAnim.delete(b.id);
+        else {
+          animating = true;
+          const ease = 1 - Math.pow(1 - k, 3);
+          y = 1.6 + (p.y - 1.6) * ease;                       // 从树下升起到挂位
+          s = p.s * (0.6 + 0.55 * ease + 0.18 * Math.sin(k * Math.PI * 3) * (1 - k)); // 放大回弹闪烁
+          haloS = p.s * (1 + 1.1 * (1 - k));
+        }
+      }
+      p.curY = y; p.curS = s;
+      m4.makeScale(s, s, s).setPosition(p.x, y, p.z);
+      mesh.setMatrixAt(i, m4);
+      if (this._christmasHalos) {
+        m4.makeScale(haloS, haloS, haloS).setPosition(p.x, y, p.z);
+        this._christmasHalos.setMatrixAt(i, m4);
+      }
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (this._christmasHalos) this._christmasHalos.instanceMatrix.needsUpdate = true;
+    return animating;
+  }
+
+  // 名字标签：HTML浮层始终面向镜头；只显示朝向镜头、最近挂的一批，贪心防重叠，远处全隐藏
+  _updateChristmasLabels(w, h, now) {
+    const wrap = document.getElementById('pins-overlay');
+    const tree = this._christmasTree;
+    if (!wrap || !tree || !this._christmasBallsData?.length) {
+      if (this._christmasLabelSel?.length) this._christmasLabelSel.forEach(s => { s.el.style.visibility = 'hidden'; });
+      return;
+    }
+    const v = this._projVec;
+    const place = (sel) => {
+      const p = this._christmasBallPos[sel.idx];
+      if (!p) { sel.el.style.visibility = 'hidden'; return; }
+      v.set(tree.x + p.x, (p.curY ?? p.y) + 0.85, tree.z + p.z).project(this.camera);
+      const sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h;
+      const on = v.z <= 1 && sx > -60 && sx < w + 60 && sy > -40 && sy < h + 40;
+      sel.el.style.visibility = on ? 'visible' : 'hidden';
+      if (on) sel.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
+    };
+    if (now - this._christmasLabelAt < 160 && this._christmasLabelSel.length) {
+      this._christmasLabelSel.forEach(place);
+      return;
+    }
+    this._christmasLabelAt = now;
+    // 镜头太远（zoomScale大=拉远）时标签只会糊成一片，全隐藏；拉近才显示
+    const maxShow = this.zoomScale > 1.45 ? 0 : this.zoomScale > 1.15 ? 8 : (w < 520 ? 16 : 24);
+    const cam = this.camera.position;
+    const cands = [];
+    if (maxShow > 0) {
+      this._christmasBallsData.forEach((b, i) => {
+        const p = this._christmasBallPos[i];
+        if (!p) return;
+        // 只显示朝向镜头一侧的球（背面的不透过树显示）
+        const dx = cam.x - tree.x, dz = cam.z - tree.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        const facing = (Math.cos(p.a) * dx + Math.sin(p.a) * dz) / dl;
+        const fresh = this._christmasBallAnim.has(b.id) ? 2 : 0;
+        if (facing < 0.12 && !fresh) return;
+        v.set(tree.x + p.x, (p.curY ?? p.y) + 0.85, tree.z + p.z).project(this.camera);
+        if (v.z > 1) return;
+        const sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h;
+        if (sx < 8 || sx > w - 8 || sy < 30 || sy > h - 60) return;
+        // 优先级：刚挂的 > 最近挂的(at大) > 正对镜头
+        cands.push({ idx: i, sx, sy, prio: fresh * 1e13 + (b.at || i) + facing * 1e6 });
+      });
+      cands.sort((a, b2) => b2.prio - a.prio);
+    }
+    const picked = [], rects = [];
+    for (const c of cands) {
+      if (picked.length >= maxShow) break;
+      const name = String(this._christmasBallsData[c.idx].name || '长沙市民');
+      const halfW = Math.min(64, 16 + name.length * 6);
+      const rect = { x0: c.sx - halfW, x1: c.sx + halfW, y0: c.sy - 24, y1: c.sy };
+      if (rects.some(r => rect.x0 < r.x1 && rect.x1 > r.x0 && rect.y0 < r.y1 && rect.y1 > r.y0)) continue;
+      rects.push(rect); picked.push(c);
+    }
+    // 标签DOM池复用，避免反复创建
+    while (this._christmasLabels.length < picked.length) {
+      const el = document.createElement('button');
+      el.className = 'christmas-name-tag';
+      el.onclick = (e) => {
+        e.stopPropagation();
+        if (this.wasDragging) return;
+        const idx = Number(el.dataset.idx);
+        if (Number.isInteger(idx) && this.callbacks.onObjectClick) {
+          this.callbacks.onObjectClick({ type: 'christmas-ball', site: 'ifs', instanceId: idx });
+        }
+      };
+      wrap.appendChild(el);
+      this._christmasLabels.push(el);
+    }
+    this._christmasLabelSel = picked.map((c, k) => {
+      const el = this._christmasLabels[k];
+      const b = this._christmasBallsData[c.idx];
+      const name = String(b.name || '长沙市民').slice(0, 8);
+      const label = `🎄 ${name}`;
+      if (el.textContent !== label) el.textContent = label;
+      el.dataset.idx = String(c.idx);
+      el.classList.toggle('fresh', this._christmasBallAnim.has(b.id));
+      return { el, idx: c.idx };
+    });
+    this._christmasLabels.forEach((el, k) => { if (k >= picked.length) el.style.visibility = 'hidden'; });
+    this._christmasLabelSel.forEach(place);
   }
 
   updateBillboards(billboards) {
@@ -3553,6 +3703,9 @@ export class ChangshaLowPolyWorld {
       if (this._christmasStarMat) this._christmasStarMat.color.setHex(0xffd94d).multiplyScalar(0.8 + 0.55 * night * (0.85 + 0.15 * Math.sin(t * 2.2)));
       if (this._christmasGlow) this._christmasGlow.intensity = 120 * night;
       if (this._christmasGlowMats) this._christmasGlowMats.forEach(m => { m.emissiveIntensity = 0.06 + 0.26 * night; });
+      // 留言球光晕呼吸（夜里更亮）+ 挂球升起动画续帧
+      if (this._christmasHaloMat) this._christmasHaloMat.opacity = (0.16 + 0.22 * night) * (0.8 + 0.2 * Math.sin(t * 2.6));
+      if (this._christmasBallAnim?.size) this._layoutChristmasBalls(performance.now());
     }
     // 环境动态：水流、树冠风摆
     if (this.waterTex) { this.waterTex.offset.x = t * 0.009; this.waterTex.offset.y = Math.sin(t*0.35)*0.012 + t*0.0028; }
@@ -3749,6 +3902,8 @@ export class ChangshaLowPolyWorld {
       if (rp._vis !== true) { rp.el.style.visibility = 'visible'; rp._vis = true; }
       rp.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
     }
+    // 圣诞树留言球名字标签（面向镜头、防重叠、远处隐藏）
+    this._updateChristmasLabels(w, h, performance.now());
     // 表情气泡：跟随玩家头顶上浮消散
     const nowMs = performance.now();
     for (let i = this.emoteBubbles.length - 1; i >= 0; i--) {
