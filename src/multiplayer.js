@@ -19,6 +19,7 @@ export class MultiplayerClient {
       ws.onopen = () => {
         this.connected = true;
         this.retryMs = 1500;
+        this.send({ type: 'christmas_list' });
         if (this.pendingProfile) this.send({ type: 'join', ...this.pendingProfile });
         this.handlers.onStatus?.(true);
       };

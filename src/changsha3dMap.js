@@ -142,6 +142,7 @@ export class ChangshaLowPolyWorld {
     this.buildGiantBillboards();
     this.buildLedScreens();
     this.buildAirship();
+    this.buildChristmasTree(); // IFS楼下巨型圣诞树（留言球服务端同步）
     this.buildNeonSigns();
     this.buildRiverReflections();
     this.buildBridgeLights();
@@ -2064,6 +2065,199 @@ export class ChangshaLowPolyWorld {
     this.airship.rotation.set(Math.sin(t * 0.3) * 0.02, Math.atan2(dx, dz), Math.sin(t * 0.23) * 0.03);
   }
 
+  // ---- 巨型圣诞树（IFS国金楼下，2026-12-18定址；高38超双塔32，留言球走服务端）----
+  buildChristmasTree() {
+    const site = 'ifs';
+    const S = { x: 5.6, z: 12.8, label: 'IFS 国金楼下' }; // 裙楼巨幕西南微调，避开巨幕正前方与双塔
+    const H = 38.0; // 比 IFS 双塔(32)更高一截，星尖超塔顶（用户要求再大一点）
+    const g = new THREE.Group();
+    g.position.set(S.x, 0, S.z);
+    let seed = 20261225;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+
+    // 底座平台 + 雪地圈 + 树干
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.45, 0.42, 36),
+      new THREE.MeshStandardMaterial({ color: 0x8c2f2a, roughness: 0.7 }));
+    base.position.y = 0.32; base.receiveShadow = true; g.add(base);
+    const snowDisc = new THREE.Mesh(new THREE.CylinderGeometry(2.95, 3.1, 0.14, 36),
+      new THREE.MeshStandardMaterial({ color: 0xeef3f6, roughness: 0.95 }));
+    snowDisc.position.y = 0.18; snowDisc.receiveShadow = true; g.add(snowDisc);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.55, 3.4, 12),
+      new THREE.MeshStandardMaterial({ color: 0x5a3d28, roughness: 0.95 }));
+    trunk.position.y = 2.0; trunk.castShadow = true; g.add(trunk);
+
+    // 分层树冠：9 层锥体交叠，深绿渐变，层缘加一圈积雪环
+    const tiers = 10, canopyBot = 3.0, canopyTop = 35.2;
+    const tierAt = (t) => { // t:0 底 → 1 顶，返回该高度树冠半径
+      return 5.3 * Math.pow(1 - t, 0.82) + 0.28;
+    };
+    this._christmasGlowMats = [];
+    for (let i = 0; i < tiers; i++) {
+      const t0 = i / tiers, t1 = (i + 1) / tiers;
+      const y0 = canopyBot + (canopyTop - canopyBot) * t0;
+      const y1 = canopyBot + (canopyTop - canopyBot) * t1;
+      const r = tierAt(t0) * 1.06;
+      const col = new THREE.Color().setHSL(0.36 + rnd() * 0.03, 0.55, 0.10 + t0 * 0.05);
+      const mat = new THREE.MeshStandardMaterial({ color: col, flatShading: true, roughness: 0.92,
+        emissive: 0x0d3d1e, emissiveIntensity: 0.35 });
+      this._christmasGlowMats.push(mat);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(r, (y1 - y0) * 1.85, 26, 1), mat);
+      cone.position.y = y0 + (y1 - y0) * 0.92;
+      cone.rotation.y = rnd() * Math.PI;
+      cone.castShadow = true; cone.receiveShadow = true;
+      cone.userData.clickMeta = { type: 'christmas-tree', site };
+      this.clickTargets.push(cone);
+      g.add(cone);
+      const snowRing = new THREE.Mesh(new THREE.TorusGeometry(r * 0.97, 0.055, 6, 36),
+        new THREE.MeshStandardMaterial({ color: 0xdfe9ee, roughness: 0.95 }));
+      snowRing.rotation.x = Math.PI / 2;
+      snowRing.position.y = y0 + 0.12;
+      g.add(snowRing);
+    }
+
+    // 树顶星星（星尖恰为 H=32.0，与 IFS 双塔齐平）
+    const starShape = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      const rr = i % 2 === 0 ? 1.45 : 0.62;
+      const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
+      if (i === 0) starShape.moveTo(px, py); else starShape.lineTo(px, py);
+    }
+    starShape.closePath();
+    const starMat = new THREE.MeshBasicMaterial({ color: 0xffd94d });
+    const star = new THREE.Mesh(new THREE.ExtrudeGeometry(starShape, { depth: 0.28, bevelEnabled: false }), starMat);
+    star.position.set(0, H - 1.45, -0.14);
+    star.userData.clickMeta = { type: 'christmas-tree', site };
+    this.clickTargets.push(star);
+    g.add(star);
+    const star2 = star.clone(); star2.rotation.y = Math.PI / 2; g.add(star2);
+    this._christmasStarMat = starMat;
+
+    // 缠绕彩灯：螺旋灯串（InstancedMesh 一次绘制，夜里自发光感）
+    const bulbCols = [0xffd970, 0xff5a4e, 0x4ec9ff, 0xff8fd0, 0x7dff9a, 0xffb84d];
+    const lightCount = 640;
+    const lightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const lights = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 8, 6), lightMat, lightCount);
+    const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    for (let i = 0; i < lightCount; i++) {
+      const t = i / lightCount;
+      const y = canopyBot + 0.5 + (canopyTop - canopyBot - 0.4) * t;
+      const a = t * Math.PI * 2 * 9 + 0.6;
+      const r = tierAt(t) * 1.02 + 0.10;
+      m4.makeTranslation(Math.cos(a) * r, y, Math.sin(a) * r);
+      lights.setMatrixAt(i, m4);
+      lights.setColorAt(i, col.setHex(bulbCols[i % bulbCols.length]));
+    }
+    lights.instanceMatrix.needsUpdate = true;
+    if (lights.instanceColor) lights.instanceColor.needsUpdate = true;
+    g.add(lights);
+    this._christmasLightMat = lightMat;
+
+    // 装饰圣诞球：120 颗合批实例化，贴树冠表面随机分布
+    const ballCols = [0xe23b2e, 0xf2b83b, 0x2e7fe2, 0xff7fb8, 0x9b5de5, 0xf4f1e6];
+    const ballCount = 170;
+    const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.23, 14, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }), ballCount);
+    for (let i = 0; i < ballCount; i++) {
+      const t = Math.pow(rnd(), 0.8);
+      const y = canopyBot + 1.0 + (canopyTop - canopyBot - 1.6) * t;
+      const a = rnd() * Math.PI * 2;
+      const r = tierAt(t) * 1.03 + 0.16;
+      const s = 0.8 + rnd() * 0.55;
+      m4.makeScale(s, s, s).setPosition(Math.cos(a) * r, y, Math.sin(a) * r);
+      balls.setMatrixAt(i, m4);
+      balls.setColorAt(i, col.setHex(ballCols[i % ballCols.length]));
+    }
+    balls.instanceMatrix.needsUpdate = true;
+    if (balls.instanceColor) balls.instanceColor.needsUpdate = true;
+    g.add(balls);
+
+    // 留言球：服务端留言动态实例化（容量320），点球看留言；位置由slot确定性分布
+    this._christmasBallCols = ballCols;
+    this._christmasTierAt = tierAt;
+    this._christmasCanopy = { bot: canopyBot, top: canopyTop };
+    const msgBalls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.46, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }), 320);
+    msgBalls.count = 0;
+    msgBalls.userData.clickMeta = { type: 'christmas-ball', site };
+    this.clickTargets.push(msgBalls);
+    g.add(msgBalls);
+    this._christmasMsgBalls = msgBalls;
+    this._christmasBallsData = [];
+    if (this._pendingChristmasBalls) this.updateChristmasBalls(this._pendingChristmasBalls);
+
+    // 底座礼物盒：18 个合批实例化 + 围栏立柱合批 + 两圈围栏环
+    const giftCount = 24;
+    const gifts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.62, 0.5, 0.62),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }), giftCount);
+    const giftCols = [0xc0392b, 0x2471a3, 0x1e8449, 0xb7950b, 0x7d3c98, 0xd35400];
+    const q4 = new THREE.Quaternion(), e4 = new THREE.Euler(), v4 = new THREE.Vector3(), s4 = new THREE.Vector3();
+    for (let i = 0; i < giftCount; i++) {
+      const a = (i / giftCount) * Math.PI * 2 + rnd() * 0.3;
+      const r = 2.35 + rnd() * 0.5;
+      const s = 0.8 + rnd() * 0.9;
+      e4.set(0, rnd() * Math.PI, 0); q4.setFromEuler(e4);
+      v4.set(Math.cos(a) * r, 0.25 + 0.25 * s, Math.sin(a) * r); s4.set(s, s, s);
+      m4.compose(v4, q4, s4);
+      gifts.setMatrixAt(i, m4);
+      gifts.setColorAt(i, col.setHex(giftCols[i % giftCols.length]));
+    }
+    gifts.instanceMatrix.needsUpdate = true;
+    if (gifts.instanceColor) gifts.instanceColor.needsUpdate = true;
+    gifts.castShadow = true;
+    g.add(gifts);
+    const postCount = 30;
+    const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.05, 0.05, 0.85, 6),
+      new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.6, roughness: 0.35 }), postCount);
+    for (let i = 0; i < postCount; i++) {
+      const a = (i / postCount) * Math.PI * 2;
+      m4.makeTranslation(Math.cos(a) * 3.85, 0.55, Math.sin(a) * 3.85);
+      posts.setMatrixAt(i, m4);
+    }
+    posts.instanceMatrix.needsUpdate = true;
+    g.add(posts);
+    [0.92, 0.45].forEach(y => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(3.85, 0.035, 6, 64),
+        new THREE.MeshStandardMaterial({ color: 0xb03a2e, roughness: 0.6 }));
+      ring.rotation.x = Math.PI / 2; ring.position.y = y; g.add(ring);
+    });
+
+    // 树身暖光：夜里照亮周边地面/楼面（单点光源）
+    const glow = new THREE.PointLight(0xffc98a, 0, 55, 1.6);
+    glow.position.set(0, 17, 0);
+    g.add(glow);
+    this._christmasGlow = glow;
+
+    this.scene.add(g);
+    this._christmasTree = { site, label: S.label, x: S.x, z: S.z, height: H, group: g };
+    // 定址IFS裙楼前广场，不参加落位自动移位审计（树冠悬挑属巨型树形态）
+
+  }
+
+  updateChristmasBalls(list) {
+    this._pendingChristmasBalls = Array.isArray(list) ? list : [];
+    const mesh = this._christmasMsgBalls;
+    if (!mesh) return;
+    const balls = this._pendingChristmasBalls.slice(0, 320);
+    this._christmasBallsData = balls;
+    const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    const { bot, top } = this._christmasCanopy;
+    balls.forEach((b, i) => {
+      const slot = Number.isInteger(b.slot) ? b.slot : i;
+      const t = 0.04 + ((slot * 0.6180339887) % 1) * 0.82;
+      const y = bot + 1.2 + (top - bot - 2.0) * t;
+      const a = slot * 2.39996 + 0.9;
+      const r = this._christmasTierAt(t) * 1.04 + 0.34;
+      const s = b.seed ? 1.05 : 1.0;
+      m4.makeScale(s, s, s).setPosition(Math.cos(a) * r, y, Math.sin(a) * r);
+      mesh.setMatrixAt(i, m4);
+      mesh.setColorAt(i, col.setHex(this._christmasBallCols[(b.color ?? slot) % this._christmasBallCols.length]));
+    });
+    mesh.count = balls.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
   updateBillboards(billboards) {
     this._bbCache = this._bbCache || {};
     billboards.forEach(bb => {
@@ -3093,8 +3287,12 @@ export class ChangshaLowPolyWorld {
     const hits = this.raycaster.intersectObjects(targets, false)
       .filter(h => h.object.userData.clickMeta);
     if (!hits.length) return null;
-    const bb = hits.find(h => h.object.userData.clickMeta.type === 'billboard');
-    return (bb || hits[0]).object.userData.clickMeta;
+    // 留言球最小最优先；广告牌/圣诞树按视觉最近（谁在前面点谁，不串面板）；地皮最后
+    const ball = hits.find(h => h.object.userData.clickMeta.type === 'christmas-ball');
+    if (ball) return { ...ball.object.userData.clickMeta, instanceId: ball.instanceId };
+    const front = hits.filter(h => ['billboard', 'christmas-tree'].includes(h.object.userData.clickMeta.type));
+    if (front.length) return front[0].object.userData.clickMeta; // hits已按距离排序
+    return hits[0].object.userData.clickMeta;
   }
 
   bindDragAndClick() {
@@ -3348,6 +3546,14 @@ export class ChangshaLowPolyWorld {
       this.ledMats.forEach(m => m.color.setScalar(breathe));
     }
 
+    if (this._christmasTree) { // 圣诞树夜里亮灯呼吸，白天收敛
+      const night = this._lightMode === 'twilight' ? 1 : this._lightMode === 'sunset' ? 0.65 : this._lightMode === 'dawn' ? 0.35 : 0.12;
+      const tw = 0.88 + 0.12 * Math.sin(t * 3.1);
+      if (this._christmasLightMat) this._christmasLightMat.color.setScalar((0.55 + 0.75 * night) * tw);
+      if (this._christmasStarMat) this._christmasStarMat.color.setHex(0xffd94d).multiplyScalar(0.8 + 0.55 * night * (0.85 + 0.15 * Math.sin(t * 2.2)));
+      if (this._christmasGlow) this._christmasGlow.intensity = 120 * night;
+      if (this._christmasGlowMats) this._christmasGlowMats.forEach(m => { m.emissiveIntensity = 0.06 + 0.26 * night; });
+    }
     // 环境动态：水流、树冠风摆
     if (this.waterTex) { this.waterTex.offset.x = t * 0.009; this.waterTex.offset.y = Math.sin(t*0.35)*0.012 + t*0.0028; }
     if (this._treeShader) this._treeShader.uniforms.uTime.value = t;

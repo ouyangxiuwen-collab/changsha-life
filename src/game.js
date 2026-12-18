@@ -1,6 +1,6 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218g';
-import { MultiplayerClient } from './multiplayer.js?v=20261213d';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218h';
+import { MultiplayerClient } from './multiplayer.js?v=20261218h';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
 
@@ -182,6 +182,7 @@ const mp = new MultiplayerClient({
       }
       if (Array.isArray(msg.richBoard)) serverRichBoard = msg.richBoard;
       if (typeof msg.lotteryPool === 'number') window.__lotteryPool = msg.lotteryPool;
+      if (Array.isArray(msg.christmasBalls)) { S.christmasBalls = msg.christmasBalls; if (world3d) world3d.updateChristmasBalls(S.christmasBalls); }
       if (typeof msg.nextCityEventAt === 'number') nextCityEventAt = msg.nextCityEventAt;
       if (Array.isArray(msg.players) && world3d) {
         msg.players.forEach(p => { if (p.id !== mp.yourId) world3d.upsertRemotePlayer(p, openRemotePlayerSheet); });
@@ -247,6 +248,12 @@ const mp = new MultiplayerClient({
     } else if (msg.type === 'lottery_result' || msg.type === 'lottery_pool') {
       if (typeof msg.pool === 'number') window.__lotteryPool = msg.pool;
       if (msg.type === 'lottery_result' && window.__lotteryOnResult) window.__lotteryOnResult(msg);
+    } else if (msg.type === 'christmas_balls_update' && Array.isArray(msg.christmasBalls)) {
+      S.christmasBalls = msg.christmasBalls;
+      if (world3d) world3d.updateChristmasBalls(S.christmasBalls);
+      if (window.__christmasSheetOpen) openChristmasSheet(window.__christmasFocusId);
+    } else if (msg.type === 'christmas_result') {
+      if (window.__christmasOnResult) window.__christmasOnResult(msg);
     } else if (msg.type === 'gm_result') {
       if (window.__gmOnResult) window.__gmOnResult(msg);
     } else if (msg.type === 'redpacket_received') {
@@ -470,6 +477,7 @@ const def = () => ({
   seaPlots: {},
   affinity: { qiangge: 0, xiaoman: 0, azhe: 0, nainai: 0, coco: 0, mobai: 0 },
   billboards: JSON.parse(JSON.stringify(DEFAULT_BILLBOARDS)),
+  christmasBalls: [],
   richSlogan: '白手起家逆袭长沙首富！',
   lightingPref: 'auto', // 'auto' | 'day' | 'sunset' | 'twilight'
   richRivals: [
@@ -690,6 +698,11 @@ function ensure3DWorld() {
       if (meta.type === 'billboard') {
         const bb = S.billboards.find(b => b.id === meta.id);
         if (bb) openBillboardSheet(bb);
+      } else if (meta.type === 'christmas-tree') {
+        openChristmasSheet();
+      } else if (meta.type === 'christmas-ball') {
+        const ball = (S.christmasBalls || [])[meta.instanceId];
+        openChristmasSheet(ball?.id);
       } else if (meta.type === 'seaplot') {
         openSeaPlotSheet(meta.id);
       }
@@ -698,6 +711,7 @@ function ensure3DWorld() {
   window.__world = world3d;
   applyLiveWeather();
   world3d.updateBillboards(S.billboards);
+  world3d.updateChristmasBalls(S.christmasBalls || []);
   world3d.updateSeaPlots(S.seaPlots);
   world3d.setPlayerHouseVisible(S.ownsHouse);
   buildPinsOverlay();
@@ -711,6 +725,8 @@ function ensure3DWorld() {
 function pinGuardBillboard(e) {
   if (!world3d?.pickClickMeta) return false;
   const meta = world3d.pickClickMeta(e.clientX, e.clientY);
+  if (meta?.type === 'christmas-tree') { openChristmasSheet(); return true; }
+  if (meta?.type === 'christmas-ball') { openChristmasSheet((S.christmasBalls || [])[meta.instanceId]?.id); return true; }
   if (meta?.type !== 'billboard') return false;
   const bb = S.billboards.find(b => b.id === meta.id);
   if (bb) { openBillboardSheet(bb); return true; }
@@ -1048,7 +1064,7 @@ function nextStep() { S.step++; $('goalbar').classList.remove('flash'); void $('
 
 // ===== 弹窗与核心特色系统 =====
 function openSheet(html, bind) { $('sheet-body').innerHTML = html; $('sheet-mask').classList.remove('hidden'); if (bind) bind($('sheet-body')); }
-function closeSheet() { $('sheet-mask').classList.add('hidden'); tutSheetClosed(); }
+function closeSheet() { window.__christmasSheetOpen = false; $('sheet-mask').classList.add('hidden'); tutSheetClosed(); }
 $('sheet-mask').addEventListener('click', e => { if (e.target.id === 'sheet-mask') closeSheet(); });
 
 function dialog(npcId, line, buttons) {
@@ -2966,6 +2982,56 @@ const inviter = new URLSearchParams(location.search).get('from');
 if (inviter) setTimeout(() => toast(`👋 好友【${inviter.slice(0, 8)}】正在 3D 五一广场等你！`), 800);
 
 
+
+// ===== IFS巨型圣诞树留言球（服务端存留言+敏感词+每日限挂+GM删除）=====
+function escHtml(t) { return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function openChristmasSheet(focusId) {
+  window.__christmasSheetOpen = true;
+  window.__christmasFocusId = focusId || null;
+  const balls = S.christmasBalls || [];
+  const focus = balls.find(b => b.id === focusId);
+  const isGm = typeof gmAuthed !== 'undefined' && gmAuthed && !!gmToken();
+  const recent = [...balls].reverse().slice(0, 30);
+  openSheet(`
+    <div class="sheet-title">🎄 IFS 巨型圣诞树</div>
+    <div class="speech">比国金双塔还高的圣诞树！点树上的彩色大球看留言，挂一颗你的球，全长沙实时可见。已挂 <b>${balls.length}</b> 颗，每人每日限挂 3 颗。</div>
+    ${focus ? `<div style="background:#14532d;color:#fff7e8;border:2px solid #d4af37;border-radius:14px;padding:14px;text-align:center;margin:10px 0">
+      <div style="font-size:19px;font-weight:700">「${escHtml(focus.text)}」</div>
+      <div style="opacity:.8;font-size:13px;margin-top:4px">—— ${escHtml(focus.name)}${focus.at ? ' · ' + new Date(focus.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</div>
+      ${isGm ? `<button class="btn-ghost" id="xm-del-focus" style="margin-top:8px">🛠️ GM 删除这颗留言球</button>` : ''}
+    </div>` : ''}
+    <div style="display:flex;gap:8px;margin:10px 0">
+      <input id="xm-text" maxlength="40" placeholder="写句圣诞留言（40字内）" style="flex:1;padding:11px;border-radius:10px;border:1px solid #ddd">
+      <button class="btn-big" id="xm-hang" style="flex:0 0 auto;padding:11px 16px">🎄 挂球</button>
+    </div>
+    <div style="max-height:32vh;overflow:auto;display:flex;flex-direction:column;gap:6px">
+      ${recent.map(b => `<div style="display:flex;gap:8px;align-items:center;background:#f8fafc;border-radius:10px;padding:8px 10px">
+        <span>🔴</span><span style="flex:1"><b>${escHtml(b.name)}</b>：${escHtml(b.text)}</span>
+        ${isGm ? `<button class="btn-ghost xm-del" data-id="${escHtml(b.id)}" style="padding:4px 10px">删</button>` : ''}
+      </div>`).join('') || '<div style="text-align:center;opacity:.7">还没有留言，来挂第一颗</div>'}
+    </div>`,
+    body => {
+      const hangBtn = body.querySelector('#xm-hang');
+      hangBtn.onclick = () => {
+        const text = body.querySelector('#xm-text').value.trim();
+        if (!text) return toast('先写句留言再挂球');
+        if (!S.created) return toast('先进入长沙创建角色，再来挂球');
+        if (!mp.connected) return toast('⚠️ 未连接服务器，挂球需联网');
+        hangBtn.disabled = true; hangBtn.textContent = '挂球中…';
+        window.__christmasOnResult = (msg) => {
+          hangBtn.disabled = false; hangBtn.textContent = '🎄 挂球';
+          if (msg.ok) { toast(`🎄 留言球挂好了！今日还可挂 ${msg.remaining} 颗`); openChristmasSheet(msg.ball?.id); }
+          else toast(msg.reason === 'content' ? '🚫 留言含不合规词汇，已拦截' : msg.reason === 'daily_limit' ? '🎄 今日已挂满 3 颗，明天再来' : msg.reason === 'full' ? '🎄 树上挂满了' : '挂球太频繁，稍等一下');
+        };
+        if (!mp.send({ type: 'christmas_hang', text })) { hangBtn.disabled = false; hangBtn.textContent = '🎄 挂球'; toast('⚠️ 未连接服务器'); }
+      };
+      const del = (id) => { if (id && !gmSend({ type: 'gm_delete_christmas', id })) toast('⚠️ 未连接服务器'); };
+      const df = body.querySelector('#xm-del-focus');
+      if (df) df.onclick = () => del(focus.id);
+      body.querySelectorAll('.xm-del').forEach(btn => btn.onclick = () => del(btn.dataset.id));
+    });
+}
+
 // ===== GM 权限面板（隐藏入口：连点身份牌5次 或 URL ?gm=1；令牌服务端校验，前端不存明文比对）=====
 const GM_TOKEN_KEY = 'changsha_gm_token';
 let gmAuthed = false;
@@ -2989,7 +3055,7 @@ window.__gmOnResult = (msg) => {
     if (msg.ok) { if (intent === 'panel') { toast('🛠️ GM 已激活'); openGmPanel(); } }
     else { try { localStorage.removeItem(GM_TOKEN_KEY); } catch {} if (intent === 'panel') toast('🚫 GM 令牌错误'); }
     cbs.forEach(cb => { try { cb(!!msg.ok); } catch {} });
-  } else if (msg.ok) toast(msg.action === 'broadcast' ? '📣 全城广播已发送' : msg.action === 'lottery' ? '🎟️ 彩票每日限购已清除' : msg.action === 'clear_billboard' ? '🧹 广告牌已清空恢复默认' : '📺 免费包屏+气艇横幅已生效');
+  } else if (msg.ok) toast(msg.action === 'broadcast' ? '📣 全城广播已发送' : msg.action === 'lottery' ? '🎟️ 彩票每日限购已清除' : msg.action === 'clear_billboard' ? '🧹 广告牌已清空恢复默认' : msg.action === 'christmas_delete' ? '🎄 留言球已删除' : '📺 免费包屏+气艇横幅已生效');
   else toast(msg.reason === 'content' ? '🚫 内容含不合规词汇，已拦截' : '🚫 GM 令牌错误/被锁定，稍后再试');
 };
 function gmActivate(token) {
