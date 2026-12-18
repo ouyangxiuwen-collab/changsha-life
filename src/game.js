@@ -1,5 +1,5 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218a';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218b';
 import { MultiplayerClient } from './multiplayer.js?v=20261213d';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
@@ -2630,6 +2630,8 @@ function tutTarget() {
   }
 }
 function tutSync() {
+  // 📱 UI 瘦身：引导进行中给 body 打标记，CSS 据此隐藏新手目标大卡（二选一不叠加）
+  document.body.classList.toggle('ui-tutorial-active', !!tutActive);
   tutEnsureDom();
   const card = $('tutorial-card'), chip = $('tutorial-chip'), hand = $('guide-hand');
   document.querySelectorAll('.tut-highlight').forEach(el => el.classList.remove('tut-highlight'));
