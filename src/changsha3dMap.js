@@ -470,18 +470,15 @@ export class ChangshaLowPolyWorld {
   }
 
 
-  // 电影级 .glb 模型热插拔：只要把对应 <id>.glb 放进 assets/models/ 即自动替换程序建筑！
+  // 电影级 .glb 模型热插拔（仅列已存在文件，缺失地标用程序化模型，避免404）：坡子街/解放西/爱晚亭为程序化地标
   loadCustomGlbModels() {
     this.loadBridgeGlb();
     const slots = [
       { id: 'ifs', file: 'ifs.glb', targetHeight: 32.0 },
       { id: 'wuyi', file: 'huangxing.glb', targetHeight: 2.8 },
       { id: 'taiping', file: 'taiping.glb', targetHeight: 3.0 },
-      { id: 'pozi', file: 'pozi.glb', targetHeight: 3.0 },
-      { id: 'jiefangxi', file: 'jiefangxi.glb', targetHeight: 6.2 },
       { id: 'xihu', file: 'dufu.glb', targetHeight: 4.8 },
       { id: 'juzizhou', file: 'juzizhou.glb', targetHeight: 4.2, rotationY: Math.PI / 4 }, // 坐北朝东南：模型面朝 +Z，绕 Y 转 45° 朝东南
-      { id: 'yuelu', file: 'aiwanting.glb', targetHeight: 3.2 },
       { id: 'spot_oilfactory', file: 'oilfactory.glb', targetHeight: 3.2 }
     ];
     let glbSettled = 0;
@@ -1597,13 +1594,37 @@ export class ChangshaLowPolyWorld {
     g.position.set(-43, 0.92, -7.6); g.rotation.y = -0.048; // 对齐五一大道轴线（东端z≈-6.5、西端桥面z≈-8.7）
     this.scene.add(g);
     this.bridgePlaceholder = g;
-    // 两端引桥斜坡（车流升降段有实体路面，不悬空）
+    // 两端引桥斜坡：沥青路面纹理（车道虚线+边线）+ 两侧护栏，与桥面同宽衔接
+    const rampC = document.createElement('canvas'); rampC.width = 512; rampC.height = 256;
+    const rctx = rampC.getContext('2d');
+    rctx.fillStyle = '#4a4f55'; rctx.fillRect(0, 0, 512, 256);
+    for (let i = 0; i < 2600; i++) { rctx.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.10)'; rctx.fillRect(Math.random() * 512, Math.random() * 256, 2, 2); }
+    rctx.fillStyle = '#e8e6df'; rctx.fillRect(0, 10, 512, 6); rctx.fillRect(0, 240, 512, 6); // 边线
+    rctx.fillStyle = '#f2c94c'; rctx.fillRect(0, 124, 512, 8); // 中央双黄线（合一）
+    rctx.fillStyle = '#e8e6df';
+    [64, 186].forEach(y => { for (let x = 8; x < 512; x += 64) rctx.fillRect(x, y, 34, 6); }); // 车道虚线
+    const rampTex = new THREE.CanvasTexture(rampC); rampTex.colorSpace = THREE.SRGBColorSpace;
+    rampTex.anisotropy = Math.min(8, this.renderer?.capabilities.getMaxAnisotropy() || 1);
+    const rampTopMat = new THREE.MeshStandardMaterial({ map: rampTex, roughness: 0.92 });
+    const rampSideMat = new THREE.MeshStandardMaterial({ color: 0x8b9299, roughness: 0.85 });
     [[-70, -8.9, 0.104], [-16, -6.3, -0.104]].forEach(([rx, rz, pitch]) => {
-      const rampMesh = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.28, 3.8), bridgeMat);
-      rampMesh.position.set(rx, 0.52, rz);
-      rampMesh.rotation.z = pitch; rampMesh.rotation.y = -0.048;
+      const rampGroup = new THREE.Group();
+      const rampMesh = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.28, 3.8),
+        [rampSideMat, rampSideMat, rampTopMat, rampSideMat, rampSideMat, rampSideMat]);
       rampMesh.castShadow = true; rampMesh.receiveShadow = true;
-      this.scene.add(rampMesh);
+      rampGroup.add(rampMesh);
+      [-1.84, 1.84].forEach(z => { // 护栏与桥面同高同色，衔接不断档
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.45, 0.14), railMat);
+        rail.position.set(0, 0.36, z); rail.castShadow = true;
+        rampGroup.add(rail);
+        for (let x = -4; x <= 4; x += 1.6) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.5, 0.09), railMat);
+          post.position.set(x, 0.2, z); rampGroup.add(post);
+        }
+      });
+      rampGroup.position.set(rx, 0.52, rz);
+      rampGroup.rotation.z = pitch; rampGroup.rotation.y = -0.048;
+      this.scene.add(rampGroup);
     });
   }
 
@@ -1687,13 +1708,53 @@ export class ChangshaLowPolyWorld {
     const pzBeam = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.26, 0.28), colMat); pzBeam.position.set(0, 1.72, 0);
     const pzRoof = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.16, 0.42), new THREE.MeshStandardMaterial({ color: 0xb86a52 })); pzRoof.position.set(0, 1.92, 0);
     pzGroup.add(pzBeam, pzRoof);
+    // 火宫殿式牌楼细节：朱红匾额 + 两串红灯笼（程序化替代缺失GLB）
+    const pzSignC = document.createElement('canvas'); pzSignC.width = 512; pzSignC.height = 128;
+    const pzCtx = pzSignC.getContext('2d');
+    pzCtx.fillStyle = '#5c1a12'; pzCtx.fillRect(0, 0, 512, 128);
+    pzCtx.strokeStyle = '#e8b64c'; pzCtx.lineWidth = 6; pzCtx.strokeRect(10, 10, 492, 108);
+    pzCtx.fillStyle = '#ffd98a'; pzCtx.font = '900 72px "PingFang SC", "Microsoft YaHei", sans-serif';
+    pzCtx.textAlign = 'center'; pzCtx.textBaseline = 'middle'; pzCtx.fillText('坡 子 街', 256, 68);
+    const pzSignTex = new THREE.CanvasTexture(pzSignC); pzSignTex.colorSpace = THREE.SRGBColorSpace;
+    const pzSign = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.48),
+      new THREE.MeshBasicMaterial({ map: pzSignTex, side: THREE.DoubleSide }));
+    pzSign.position.set(0, 1.38, 0.16); pzGroup.add(pzSign);
+    const lanternMat = new THREE.MeshBasicMaterial({ color: 0xe23b2e });
+    [-0.85, 0.85].forEach(lx => [1.15, 0.82, 0.49].forEach(ly => {
+      const lan = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), lanternMat);
+      lan.scale.y = 0.85; lan.position.set(lx, ly, 0.22); pzGroup.add(lan);
+    }));
+    this.ledMats.push(lanternMat);
     pzGroup.position.set(pPz.x, 0, pPz.z);
     this.scene.add(pzGroup);
     this.districtMeshes.pozi = pzGroup;
 
     // (5) 解放西 & (6) 潮宗街（100% 直接展示真实 OSM 建筑群，不再用假盒子替换！）
     const pJfx = gpsToWorld(REAL_GPS.jiefangxi.lat, REAL_GPS.jiefangxi.lng);
-    const jfxAnchor = new THREE.Group(); jfxAnchor.position.set(pJfx.x, 0, pJfx.z);
+    const jfxAnchor = new THREE.Group();
+    // 解放西霓虹牌坊（程序化替代缺失GLB）：双柱+横梁+发光字，夜里呼吸
+    const jfxPillarMat = new THREE.MeshStandardMaterial({ color: 0x2b2440, roughness: 0.5, metalness: 0.3 });
+    [-1.5, 1.5].forEach(px => {
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.6, 0.22), jfxPillarMat);
+      pil.position.set(px, 1.3, 0); pil.castShadow = true; jfxAnchor.add(pil);
+    });
+    const jfxBeam = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.62, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x1d1830, roughness: 0.45 }));
+    jfxBeam.position.set(0, 2.55, 0); jfxAnchor.add(jfxBeam);
+    const jfxC = document.createElement('canvas'); jfxC.width = 768; jfxC.height = 160;
+    const jfxCtx = jfxC.getContext('2d');
+    jfxCtx.fillStyle = '#14102a'; jfxCtx.fillRect(0, 0, 768, 160);
+    jfxCtx.strokeStyle = '#ff4fd8'; jfxCtx.lineWidth = 5; jfxCtx.strokeRect(8, 8, 752, 144);
+    jfxCtx.fillStyle = '#7df9ff'; jfxCtx.font = '900 92px "PingFang SC", "Microsoft YaHei", sans-serif';
+    jfxCtx.textAlign = 'center'; jfxCtx.textBaseline = 'middle';
+    jfxCtx.shadowColor = '#ff4fd8'; jfxCtx.shadowBlur = 22;
+    jfxCtx.fillText('解 放 西', 384, 86);
+    const jfxTex = new THREE.CanvasTexture(jfxC); jfxTex.colorSpace = THREE.SRGBColorSpace;
+    const jfxSignMat = new THREE.MeshBasicMaterial({ map: jfxTex, side: THREE.DoubleSide });
+    const jfxSign = new THREE.Mesh(new THREE.PlaneGeometry(3.3, 0.58), jfxSignMat);
+    jfxSign.position.set(0, 2.55, 0.11); jfxAnchor.add(jfxSign);
+    this.ledMats.push(jfxSignMat);
+    jfxAnchor.position.set(pJfx.x, 0, pJfx.z);
     this.scene.add(jfxAnchor); this.districtMeshes.jiefangxi = jfxAnchor;
 
     const pCz = gpsToWorld(REAL_GPS.chaozong.lat, REAL_GPS.chaozong.lng);
@@ -1908,13 +1969,27 @@ export class ChangshaLowPolyWorld {
     hull.scale.set(1, 1, 2.9); hull.castShadow = true;
     const stripe = new THREE.Mesh(new THREE.SphereGeometry(1.37, 24, 18), redMat);
     stripe.scale.set(1, 0.42, 2.9);
-    // 艇身侧字（双面贴片，近看可读）
-    const sideTex = this.makeBannerTexture('长沙人生');
+    // 艇身侧字：透明底红字 + 弧面贴合艇身（圆柱面片段），不再是平面白底贴片
+    const sideC = document.createElement('canvas'); sideC.width = 1024; sideC.height = 256;
+    const sctx = sideC.getContext('2d');
+    sctx.clearRect(0, 0, 1024, 256);
+    sctx.fillStyle = '#c0392b'; sctx.font = '900 168px "PingFang SC", "Microsoft YaHei", sans-serif';
+    sctx.textAlign = 'center'; sctx.textBaseline = 'middle';
+    sctx.fillText('长 沙 人 生', 512, 134);
+    const sideTex = new THREE.CanvasTexture(sideC); sideTex.colorSpace = THREE.SRGBColorSpace;
+    sideTex.anisotropy = Math.min(8, this.renderer?.capabilities.getMaxAnisotropy() || 1);
     [-1, 1].forEach(s => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.6),
-        new THREE.MeshBasicMaterial({ map: sideTex, transparent: false }));
-      m.position.set(s * 1.34, 0.18, 0); m.rotation.y = s * Math.PI / 2;
-      if (s < 0) m.rotation.y = -Math.PI / 2;
+      // 弧面：与艇身同椭球面片（略放大防z-fight），字贴合艇身弯曲
+      const phiC = s > 0 ? Math.PI : 0; // +X / -X 两侧中心
+      const arcGeo = new THREE.SphereGeometry(1.375, 28, 14, phiC - 0.85, 1.7, Math.PI / 2 - 0.34, 0.68);
+      const tex = sideTex.clone();
+      tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+      if (s > 0) tex.repeat.x = -1; // +X 侧球面片 u 向反向，翻正字序防镜像
+      tex.needsUpdate = true;
+      const m = new THREE.Mesh(arcGeo,
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+      m.scale.set(1, 1, 2.9);
+      m.position.set(0, 0.42, 0);
       g.add(m);
     });
     // 尾翼（十字）+ 吊舱 + 夜航灯带
@@ -2259,9 +2334,9 @@ export class ChangshaLowPolyWorld {
           const segLen = Math.min(1.75, len / chunks - 0.08);
           const ry = Math.atan2(nx, nz);
           const hash = Math.abs(Math.sin(px * 91.7 + pz * 57.3) * 43758.5) % 1;
-          signs[Math.floor(hash * words.length) % words.length].push([px, 0.90, pz, ry, segLen]);
+          signs[Math.floor(hash * words.length) % words.length].push([px, 1.24, pz, ry, segLen]);
           glass.push([px, 0.38, pz, ry, segLen]);
-          awnings.push([px + nx * 0.13, 1.16, pz + nz * 0.13, ry, segLen, hash]);
+          awnings.push([px + nx * 0.13, 0.98, pz + nz * 0.13, ry, segLen, hash]);
           placed++;
           if (placed >= 260) break;
         }
@@ -2270,12 +2345,14 @@ export class ChangshaLowPolyWorld {
       if (placed >= 260) break;
     }
     const dummy = new THREE.Object3D();
-    const signGeo = new THREE.PlaneGeometry(1, 0.44);
+    const signGeo = new THREE.PlaneGeometry(1, 0.56); // 字面加大
     signs.forEach((list, i) => {
       if (!list.length) return;
       const mesh = new THREE.InstancedMesh(signGeo, signMats[i], list.length);
       list.forEach(([x, y, z, ry, len], idx) => {
-        dummy.position.set(x, y, z); dummy.rotation.set(0, ry, 0); dummy.scale.set(len, 1, 1);
+        dummy.position.set(x, y + 0.04, z);
+        dummy.rotation.set(0, ry, 0); dummy.rotateX(-0.42); // 招牌带上倾约24°，俯视也能读字
+        dummy.scale.set(len, 1, 1);
         dummy.updateMatrix(); mesh.setMatrixAt(idx, dummy.matrix);
       });
       this.scene.add(mesh);

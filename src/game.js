@@ -1,5 +1,5 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218b';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261218c';
 import { MultiplayerClient } from './multiplayer.js?v=20261213d';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
@@ -180,6 +180,7 @@ const mp = new MultiplayerClient({
         if (world3d) world3d.updateSeaPlots(S.seaPlots);
       }
       if (Array.isArray(msg.richBoard)) serverRichBoard = msg.richBoard;
+      if (typeof msg.lotteryPool === 'number') window.__lotteryPool = msg.lotteryPool;
       if (typeof msg.nextCityEventAt === 'number') nextCityEventAt = msg.nextCityEventAt;
       if (Array.isArray(msg.players) && world3d) {
         msg.players.forEach(p => { if (p.id !== mp.yourId) world3d.upsertRemotePlayer(p, openRemotePlayerSheet); });
@@ -242,6 +243,11 @@ const mp = new MultiplayerClient({
       triggerCityLightShow('server');
     } else if (msg.type === 'wave_received') {
       toast(`👋 【${msg.fromName}】在五一广场向你挥手打招呼！`);
+    } else if (msg.type === 'lottery_result' || msg.type === 'lottery_pool') {
+      if (typeof msg.pool === 'number') window.__lotteryPool = msg.pool;
+      if (msg.type === 'lottery_result' && window.__lotteryOnResult) window.__lotteryOnResult(msg);
+    } else if (msg.type === 'gm_result') {
+      if (window.__gmOnResult) window.__gmOnResult(msg);
     } else if (msg.type === 'redpacket_received') {
       const amt = Number(msg.amount || 20);
       S.money += amt;
@@ -2927,3 +2933,183 @@ if (S.created) syncMpProfile();
 setInterval(() => { if (S.created) syncMpProfile(); }, 15000);
 const inviter = new URLSearchParams(location.search).get('from');
 if (inviter) setTimeout(() => toast(`👋 好友【${inviter.slice(0, 8)}】正在 3D 五一广场等你！`), 800);
+
+
+// ===== GM 权限面板（隐藏入口：连点身份牌5次 或 URL ?gm=1；令牌服务端校验，前端不存明文比对）=====
+const GM_TOKEN_KEY = 'changsha_gm_token';
+let gmAuthed = false;
+function gmToken() { try { return localStorage.getItem(GM_TOKEN_KEY) || ''; } catch { return ''; } }
+function gmSend(obj) { return mp.send({ ...obj, token: gmToken() }); }
+window.__gmOnResult = (msg) => {
+  if (msg.action === 'auth') {
+    gmAuthed = !!msg.ok;
+    if (msg.ok) { toast('🛠️ GM 已激活'); openGmPanel(); }
+    else { try { localStorage.removeItem(GM_TOKEN_KEY); } catch {} toast('🚫 GM 令牌错误'); }
+  } else if (msg.ok) toast(msg.action === 'broadcast' ? '📣 全城广播已发送' : msg.action === 'lottery' ? '🎟️ 彩票每日限购已清除' : '📺 免费包屏+气艇横幅已生效');
+  else toast(msg.reason === 'content' ? '🚫 内容含不合规词汇，已拦截' : '🚫 GM 令牌错误/被锁定，稍后再试');
+};
+function gmActivate(token) {
+  try { localStorage.setItem(GM_TOKEN_KEY, token.trim()); } catch {}
+  if (!mp.connected) { toast('⚠️ 未连接服务器，GM 广播/包屏需联网校验'); gmAuthed = false; openGmPanel(); return; }
+  gmSend({ type: 'gm_auth' });
+}
+function openGmPanel() {
+  const localNote = gmAuthed ? '已通过服务端校验' : '未联网校验（本地功能可用，广播/包屏需校验）';
+  openSheet(`
+    <div class="sheet-title">🛠️ GM 面板</div>
+    <div class="speech">${localNote} · 当前金钱 ¥${Math.round(S.money)} · 已解锁 ${S.unlocked.length}/${DISTRICTS.length} 街区</div>
+    <div class="btn-col">
+      <div style="display:flex;gap:8px"><input id="gm-money" type="number" value="10000" style="flex:1;padding:10px;border-radius:10px;border:1px solid #ddd">
+      <button class="btn-big" id="gm-add-money" style="flex:1">💰 加钱</button></div>
+      <button class="btn-ghost" id="gm-unlock">🗺️ 解锁全部街区</button>
+      <button class="btn-ghost" id="gm-cooldown">⏰ 清每日冷却（福利/包屏/答题）</button>
+      <button class="btn-ghost" id="gm-equip">🚀 装备拉满（电驴+江景房+满状态）</button>
+      <input id="gm-bcast-text" maxlength="60" placeholder="全城广播内容" style="padding:10px;border-radius:10px;border:1px solid #ddd">
+      <button class="btn-big" id="gm-bcast">📣 全城广播</button>
+      <input id="gm-bb-text" maxlength="28" placeholder="包屏+气艇横幅文案" style="padding:10px;border-radius:10px;border:1px solid #ddd">
+      <button class="btn-big" id="gm-bb">📺 免费包屏+气艇横幅</button>
+      <button class="btn-ghost" id="gm-clear-lottery">🎟️ 清彩票每日限购</button>
+      <button class="btn-ghost" id="gm-logout">退出 GM（清除本机令牌）</button>
+    </div>`, body => {
+    body.querySelector('#gm-add-money').onclick = () => {
+      const n = Math.max(-9999999, Math.min(9999999, Number(body.querySelector('#gm-money').value) || 0));
+      S.money += n; save(); refresh(); toast(`💰 GM 加钱 ¥${n}，余额 ¥${Math.round(S.money)}`); openGmPanel();
+    };
+    body.querySelector('#gm-unlock').onclick = () => {
+      S.unlocked = DISTRICTS.map(d => d.id); save(); refresh(); toast('🗺️ 全部街区已解锁'); openGmPanel();
+    };
+    body.querySelector('#gm-cooldown').onclick = () => {
+      S.welfareDay = ''; S.welfareScreenDay = ''; S.qaDay = ''; save(); refresh(); toast('⏰ 每日冷却已清除'); openGmPanel();
+    };
+    body.querySelector('#gm-equip').onclick = () => {
+      S.scooter = true; S.ownsHouse = true; S.houseLevel = 2; S.houseDecor = 3; S.rent = 0;
+      S.energy = 100; S.hunger = 100; S.mood = 100; save(); refresh(); toast('🚀 装备拉满'); openGmPanel();
+    };
+    body.querySelector('#gm-bcast').onclick = () => {
+      const text = body.querySelector('#gm-bcast-text').value.trim();
+      if (!text) return toast('先填广播内容');
+      if (!gmSend({ type: 'gm_broadcast', text })) toast('⚠️ 未连接服务器');
+    };
+    body.querySelector('#gm-bb').onclick = () => {
+      const text = body.querySelector('#gm-bb-text').value.trim();
+      if (!text) return toast('先填包屏文案');
+      if (!gmSend({ type: 'gm_billboard', id: 'bb_jiefangxi', text })) toast('⚠️ 未连接服务器');
+    };
+    body.querySelector('#gm-clear-lottery').onclick = () => {
+      if (!gmSend({ type: 'gm_clear_lottery' })) toast('⚠️ 未连接服务器');
+    };
+    body.querySelector('#gm-logout').onclick = () => {
+      try { localStorage.removeItem(GM_TOKEN_KEY); } catch {} gmAuthed = false; closeSheet(); toast('已退出 GM');
+    };
+  });
+}
+function gmEntry() {
+  if (gmToken()) { if (mp.connected) gmSend({ type: 'gm_auth' }); else openGmPanel(); return; }
+  openSheet(`
+    <div class="sheet-title">🛠️ GM 激活</div>
+    <div class="btn-col">
+      <input id="gm-token-input" placeholder="输入 GM 令牌" style="padding:12px;border-radius:10px;border:1px solid #ddd">
+      <button class="btn-big" id="gm-token-go">激活</button>
+    </div>`, body => {
+    body.querySelector('#gm-token-go').onclick = () => {
+      const t = body.querySelector('#gm-token-input').value.trim();
+      if (t) gmActivate(t);
+    };
+  });
+}
+(() => {
+  let taps = 0, tapAt = 0;
+  const badge = $('ui-fate-badge');
+  if (badge) badge.addEventListener('click', () => {
+    const now = Date.now();
+    taps = now - tapAt < 3000 ? taps + 1 : 1; tapAt = now;
+    if (taps >= 5) { taps = 0; gmEntry(); }
+  });
+  if (new URLSearchParams(location.search).get('gm') === '1') setTimeout(gmEntry, 1200);
+})();
+
+// ===== 长沙幸运刮刮乐（纯游戏币休闲入口，全城通用，不占街区专属小游戏）=====
+// 合规：无真实货币、无提现、无真实彩票品牌；概率透明，服务端开奖记账
+const LOTTERY_ODDS = [
+  ['头奖（奖池全额）', '0.005%'], ['¥500', '0.495%'], ['¥100', '2.5%'],
+  ['¥50', '7%'], ['¥20', '15%'], ['¥10', '25%'], ['谢谢参与', '50%']
+];
+let lotteryRemaining = null;
+function openLotterySheet() {
+  const pool = window.__lotteryPool ?? 88888;
+  openSheet(`
+    <div class="sheet-title">🎟️ 长沙幸运刮刮乐</div>
+    <div class="speech">💰 头奖池 <b style="color:#c0392b;font-size:20px">¥${Math.round(pool).toLocaleString()}</b> 游戏币<br>
+    每票 ¥20 游戏币 · 每日限购 10 张${lotteryRemaining !== null ? ` · 今日还可买 ${lotteryRemaining} 张` : ''}<br>
+    每个人都有成为富翁的可能，中头奖全城广播！</div>
+    <div id="lottery-card" style="position:relative;height:150px;border-radius:16px;background:linear-gradient(135deg,#fff7e8,#ffe3ec);border:2px dashed #c0392b;display:flex;align-items:center;justify-content:center;overflow:hidden;margin:10px 0">
+      <div id="lottery-prize" style="font-size:30px;font-weight:900;color:#c0392b;text-align:center">买一张试试手气</div>
+      <canvas id="lottery-scratch" width="640" height="300" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:none"></canvas>
+    </div>
+    <div class="btn-col">
+      <button class="btn-big" id="lottery-buy">🎟️ 买一张 ¥20</button>
+      <button class="btn-ghost" id="lottery-reveal" style="display:none">直接揭晓</button>
+    </div>
+    <div style="margin-top:12px;font-size:13px;line-height:1.9">
+      <b>中奖概率（透明公示）</b><br>
+      ${LOTTERY_ODDS.map(([a, b]) => `${a}：${b}`).join(' · ')}<br>
+      奖池种子 ¥88,888，每售一票 ¥4 入池滚动，越久没人中越大；中头奖后重置。<br>
+      <span style="color:#94a3b8">纯游戏币娱乐，无真实货币、无现金提现。</span>
+    </div>`, body => {
+    let pendingPrize = null, settled = true;
+    const buyBtn = body.querySelector('#lottery-buy');
+    const revealBtn = body.querySelector('#lottery-reveal');
+    const prizeEl = body.querySelector('#lottery-prize');
+    const canvas = body.querySelector('#lottery-scratch');
+    const settle = () => {
+      if (settled || pendingPrize === null) return;
+      settled = true;
+      canvas.style.display = 'none'; revealBtn.style.display = 'none';
+      if (pendingPrize > 0) { addMoney(pendingPrize); toast(`🎉 刮中 ¥${pendingPrize.toLocaleString()} 游戏币！`); }
+      else toast('🍀 谢谢参与，明天再来');
+      buyBtn.disabled = false; buyBtn.textContent = '🎟️ 再买一张 ¥20';
+      refresh();
+    };
+    window.__lotteryOnResult = (msg) => {
+      if (typeof msg.remaining === 'number') lotteryRemaining = msg.remaining;
+      if (!msg.ok) {
+        buyBtn.disabled = false;
+        toast(msg.reason === 'daily_limit' ? '🎟️ 今日已买满 10 张，明天再来' : '🚫 购买失败');
+        return;
+      }
+      pendingPrize = msg.prize; settled = false;
+      prizeEl.innerHTML = msg.jackpot
+        ? `👑 头奖 ¥${msg.prize.toLocaleString()}！<br><span style="font-size:16px">一夜成富翁</span>`
+        : msg.prize > 0 ? `🎉 中奖 ¥${msg.prize}` : '🍀 谢谢参与';
+      canvas.style.display = 'block'; revealBtn.style.display = '';
+      const ctx = canvas.getContext('2d');
+      ctx.globalCompositeOperation = 'source-over';
+      const grad = ctx.createLinearGradient(0, 0, 640, 300);
+      grad.addColorStop(0, '#c0c6ce'); grad.addColorStop(0.5, '#e8ecf1'); grad.addColorStop(1, '#aab3bd');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, 640, 300);
+      ctx.fillStyle = '#5b6470'; ctx.font = '900 44px "PingFang SC", sans-serif';
+      ctx.textAlign = 'center'; ctx.fillText('刮 开 有 惊 喜', 320, 162);
+      let scratching = false, erased = 0;
+      const scratchAt = (e) => {
+        const r = canvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width * 640, y = (e.clientY - r.top) / r.height * 300;
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.beginPath(); ctx.arc(x, y, 42, 0, Math.PI * 2); ctx.fill();
+        erased++;
+        if (erased > 26) settle();
+      };
+      canvas.onpointerdown = (e) => { scratching = true; scratchAt(e); };
+      canvas.onpointermove = (e) => { if (scratching) scratchAt(e); };
+      canvas.onpointerup = () => { scratching = false; };
+    };
+    buyBtn.onclick = () => {
+      if (!mp.connected) return toast('⚠️ 刮刮乐需联网，服务端开奖');
+      if (S.money < 20) return toast('游戏币不足，需要 ¥20');
+      buyBtn.disabled = true; buyBtn.textContent = '开奖中…';
+      prizeEl.textContent = '🎟️ 正在出票…';
+      if (!mp.send({ type: 'lottery_buy', money: S.money })) { buyBtn.disabled = false; toast('⚠️ 未连接服务器'); }
+    };
+    revealBtn.onclick = settle;
+  });
+}
+if ($('pill-lottery')) $('pill-lottery').onclick = openLotterySheet;
