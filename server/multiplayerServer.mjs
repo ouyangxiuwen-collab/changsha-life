@@ -56,6 +56,7 @@ const DEFAULT_STATE = {
     { id: 'bb_jiefangxi', name: '湘江南岸观江屏', tag: '📣 游戏内包屏', text: '150 游戏币即可包下这块屏 · 长沙人生', gold: false, owner: '系统' }
   ],
   seaPlots: {},
+  gmNames: [], // GM账号昵称：不计入首富排名
   richLedger: {
     npc_1: { id: 'npc_1', name: 'IFS 拆迁王哥', badge: '👑 五一拆迁户', netWorth: 12800, isNpc: true },
     npc_2: { id: 'npc_2', name: '太平街奶茶姐', badge: '🎓 岳麓山学霸', netWorth: 4600, isNpc: true },
@@ -70,6 +71,7 @@ try {
     const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
     if (saved && Array.isArray(saved.billboards)) worldState.billboards = saved.billboards;
     if (saved && saved.seaPlots) worldState.seaPlots = saved.seaPlots;
+    if (saved && Array.isArray(saved.gmNames)) worldState.gmNames = saved.gmNames;
     if (saved && typeof saved.lotteryPool === 'number') worldState.lotteryPool = saved.lotteryPool;
     if (saved && saved.richLedger) worldState.richLedger = { ...DEFAULT_STATE.richLedger, ...saved.richLedger };
   }
@@ -111,6 +113,7 @@ const clients = new Map(); // playerId -> { id, socket, buf, closed, player }
 
 function getRichBoard() {
   return Object.values(worldState.richLedger)
+    .filter(e => !e.isGm && !(worldState.gmNames || []).includes(e.name)) // GM不占首富名次
     .sort((a, b) => (b.netWorth || 0) - (a.netWorth || 0))
     .slice(0, 20);
 }
@@ -269,7 +272,11 @@ function handleMessage(client, raw) {
       p.z = Math.max(-45, Math.min(60, msg.z));
     }
     client.player = p;
-    worldState.richLedger[p.id] = { id: p.id, name: p.name, badge: p.badge, netWorth: p.netWorth, isNpc: false, lastSeen: Date.now() };
+    if (client.isGm || (worldState.gmNames || []).includes(p.name)) {
+      delete worldState.richLedger[p.id]; // GM金额不计入首富排名
+    } else {
+      worldState.richLedger[p.id] = { id: p.id, name: p.name, badge: p.badge, netWorth: p.netWorth, isNpc: false, lastSeen: Date.now() };
+    }
     syncLeaderBillboard();
     scheduleSave();
 
@@ -373,7 +380,31 @@ function handleMessage(client, raw) {
   }
 
   if (msg.type === 'gm_auth') {
-    sendWs(client, { type: 'gm_result', action: 'auth', ok: gmTokenOk(client, msg.token) });
+    const ok = gmTokenOk(client, msg.token);
+    if (ok) {
+      client.isGm = true;
+      const gmName = client.player?.name;
+      if (gmName && !(worldState.gmNames || []).includes(gmName)) (worldState.gmNames = worldState.gmNames || []).push(gmName);
+      for (const [id, e] of Object.entries(worldState.richLedger)) {
+        if (id === client.id || (gmName && e.name === gmName)) delete worldState.richLedger[id];
+      }
+      syncLeaderBillboard(); scheduleSave();
+      broadcast({ type: 'rich_update', richBoard: getRichBoard(), billboards: worldState.billboards });
+    }
+    sendWs(client, { type: 'gm_result', action: 'auth', ok });
+    return;
+  }
+  if (msg.type === 'gm_clear_billboard') {
+    if (!gmTokenOk(client, msg.token)) { sendWs(client, { type: 'gm_result', action: 'clear_billboard', ok: false, reason: 'bad_token' }); return; }
+    client.isGm = true;
+    const bb = worldState.billboards.find(b => b.id === msg.id);
+    const def = DEFAULT_STATE.billboards.find(b => b.id === msg.id);
+    if (!bb || !def) { sendWs(client, { type: 'gm_result', action: 'clear_billboard', ok: false, reason: 'not_found' }); return; }
+    Object.assign(bb, structuredClone(def)); // 清空投放，恢复默认（含气艇横幅回默认文案）
+    syncLeaderBillboard(); scheduleSave();
+    broadcast({ type: 'billboards_update', billboards: worldState.billboards });
+    broadcast({ type: 'radio', fromId: 'gm', fromName: '系统公告', text: `📺 GM 已清空【${bb.name}】，恢复默认` });
+    sendWs(client, { type: 'gm_result', action: 'clear_billboard', ok: true });
     return;
   }
   if (msg.type === 'gm_broadcast') {
@@ -394,6 +425,7 @@ function handleMessage(client, raw) {
     const chk = checkText(text);
     if (!chk.ok) { logContentHit(client, 'gm_billboard', chk.category, text); sendWs(client, { type: 'gm_result', action: 'billboard', ok: false, reason: 'content' }); return; }
     for (const o of worldState.billboards) if (o !== bb && (o.tag || '').includes('🔥')) o.tag = o.tag.replace('🔥', '📣');
+    client.isGm = true;
     bb.tag = '🔥 GM包屏'; // 气艇横幅认 🔥 标签同步显示（GM 为唯一 🔥，确保横幅同步 GM 文案）
     bb.text = text; bb.gold = true; bb.owner = 'GM';
     scheduleSave();
