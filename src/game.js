@@ -1,6 +1,6 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261219b';
-import { MultiplayerClient } from './multiplayer.js?v=20261219b';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261219c';
+import { MultiplayerClient } from './multiplayer.js?v=20261219c';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
 

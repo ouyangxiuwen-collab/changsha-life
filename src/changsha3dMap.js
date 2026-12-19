@@ -547,6 +547,7 @@ export class ChangshaLowPolyWorld {
                 }
               });
             }
+            r3Landmark(this,id,model);
           }
           glbDone();
         }, undefined, () => glbDone());
@@ -1150,7 +1151,10 @@ export class ChangshaLowPolyWorld {
             ctx.translate(0, (randRoad() < 0.5 ? -1 : 1) * r.w * pxPerUnit * 0.24);
             ctx.fillStyle = 'rgba(26,30,33,.26)'; ctx.fillRect(-4,-1.7,8,3.4);
             ctx.fillStyle = '#383c3d'; ctx.strokeStyle = '#85847c'; ctx.lineWidth = 0.48;
-            ctx.beginPath(); ctx.arc(0,0,1.22,0,Math.PI*2); ctx.fill(); ctx.stroke(); ctx.restore();
+            ctx.beginPath(); ctx.arc(0,0,1.22,0,Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.lineWidth=.21; ctx.strokeStyle='#999c91'; ctx.beginPath();
+            for(let i=-1;i<=1;i++) {ctx.moveTo(-.69,i*.48); ctx.lineTo(.69,i*.48);}
+            ctx.stroke(); ctx.restore();
           }
         }
         strokeRoads(r => isMain(r) && !isPrimary(r), 0.045, 'rgba(238,234,214,0.52)', units(0.65, 0.94));
@@ -1402,6 +1406,7 @@ export class ChangshaLowPolyWorld {
     if (this.neonMats) this.neonMats.forEach(m => { m.opacity = neon; });
     if (this.reflectMats) this.reflectMats.forEach(m => { m.opacity = reflect * m.userData.base; });
     if (this.dufuGlowMats) this.dufuGlowMats.forEach(m => { m.emissiveIntensity = dufuGold * 0.45; });
+    r3Lighting(this);
     if (this._transportLights) this._transportLights.color.setScalar(mode === 'twilight' ? 0.48 : 0.81);
     if (this.shoreLampMat) this.shoreLampMat.opacity = shoreLamp * 0.85;
     if (this.bridgeLampMat) this.bridgeLampMat.opacity = Math.max(neon, shoreLamp);
@@ -3044,22 +3049,9 @@ export class ChangshaLowPolyWorld {
   buildStreetStorefronts(osm) {
     if (this._storefrontsBuilt || !osm?.buildings) return;
     this._storefrontsBuilt = true;
-    const words = ['湘味小馆', '老街茶馆', '米粉铺', '糖油小吃', '文创小店', '咖啡小馆', '面馆', '凉茶铺'];
+    const words = ['湘味小馆', '老街茶馆', '米粉铺', '晨光便利', '湘绣衣舍', '咖啡小馆', '麓山书局', '江畔花房'];
     const palette = [['#7a1f1f', '#ffe9c4'], ['#1f4d3a', '#ffe9c4'], ['#8a5a12', '#fff3d6'], ['#5b2a6e', '#ffe9f4'],
                      ['#14425e', '#dff2ff'], ['#3a2a1a', '#ffe9c4'], ['#7a3a12', '#ffe9c4'], ['#20504a', '#e2fff4']];
-    const signMats = words.map((word, i) => {
-      const c = document.createElement('canvas'); c.width = 256; c.height = 64;
-      const g = c.getContext('2d');
-      g.fillStyle = palette[i][0]; g.fillRect(0, 0, 256, 64);
-      g.strokeStyle = palette[i][1]; g.lineWidth = 3; g.strokeRect(4, 4, 248, 56);
-      g.fillStyle = palette[i][1];
-      g.font = '900 34px "PingFang SC", "Microsoft YaHei", sans-serif';
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(word, 128, 34);
-      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(8, this.renderer?.capabilities.getMaxAnisotropy() || 1);
-      return new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
-    });
     // 街道轴线：黄兴路/太平街为南北向，五一大道/坡子街为东西向
     const streets = [
       { axis: 'v', at: 1.2, from: -4, to: 42, dist: 3.4 },    // 黄兴路步行街
@@ -3068,7 +3060,6 @@ export class ChangshaLowPolyWorld {
       { axis: 'h', at: 27.0, from: -20, to: -7, dist: 2.6 }   // 坡子街
     ];
     const signs = words.map(() => []); // per texture: [x,y,z,ry,len]
-    const glass = [];
     const awnings = [];
     const seen = new Set();
     let placed = 0, rejected = 0;
@@ -3124,7 +3115,6 @@ export class ChangshaLowPolyWorld {
           const ry = Math.atan2(nx, nz);
           const hash = Math.abs(Math.sin(px * 91.7 + pz * 57.3) * 43758.5) % 1;
           signs[Math.floor(hash * words.length) % words.length].push([px, 1.24, pz, ry, segLen]);
-          glass.push([px, 0.38, pz, ry, segLen]);
           awnings.push([px + nx * 0.13, 0.98, pz + nz * 0.13, ry, segLen, hash]);
           placed++;
           if (placed >= 260) break;
@@ -3134,27 +3124,7 @@ export class ChangshaLowPolyWorld {
       if (placed >= 260) break;
     }
     const dummy = new THREE.Object3D();
-    const signGeo = new THREE.PlaneGeometry(1, 0.56); // 字面加大
-    signs.forEach((list, i) => {
-      if (!list.length) return;
-      const mesh = new THREE.InstancedMesh(signGeo, signMats[i], list.length);
-      list.forEach(([x, y, z, ry, len], idx) => {
-        dummy.position.set(x, y + 0.04, z);
-        dummy.rotation.set(0, ry, 0); dummy.rotateX(-0.42); // 招牌带上倾约24°，俯视也能读字
-        dummy.scale.set(len, 1, 1);
-        dummy.updateMatrix(); mesh.setMatrixAt(idx, dummy.matrix);
-      });
-      this.scene.add(mesh);
-    });
-    if (glass.length) {
-      const glassMat = new THREE.MeshBasicMaterial({ color: 0x36434c });
-      const glassMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.52), glassMat, glass.length);
-      glass.forEach(([x, y, z, ry, len], idx) => {
-        dummy.position.set(x, y, z); dummy.rotation.set(0, ry, 0); dummy.scale.set(len, 1, 1);
-        dummy.updateMatrix(); glassMesh.setMatrixAt(idx, dummy.matrix);
-      });
-      this.scene.add(glassMesh);
-    }
+    r3Shops(this, words, palette, signs);
     if (awnings.length) { // 店面雨棚带：俯视也能读到临街店面层
       const awnMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.06, 0.36),
         new THREE.MeshBasicMaterial({ color: 0xffffff }), awnings.length);
@@ -3165,7 +3135,7 @@ export class ChangshaLowPolyWorld {
         awnCol.setHSL(0.02 + hash * 0.09, 0.55, 0.30 + hash * 0.10);
         awnMesh.setColorAt(idx, awnCol);
       });
-      this.scene.add(awnMesh);
+      this.scene.add(r3Fixed(awnMesh));
     }
     this._storefrontStats = { placed, rejected };
     console.info('[storefronts]', JSON.stringify(this._storefrontStats));
@@ -3184,12 +3154,19 @@ export class ChangshaLowPolyWorld {
     for (let x = -22; x <= 26; x += 4.8) { lamps.push([x, -9.3]); lamps.push([x + 2.4, -3.7]); }
     const poleMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.05, 1.7, 6), poleMat, lamps.length);
     const headMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 10, 8), lampMat, lamps.length);
+    const collars = new THREE.InstancedMesh(new THREE.CylinderGeometry(.091,.105,.31,8),poleMat,lamps.length);
+    const caps = new THREE.InstancedMesh(new THREE.CylinderGeometry(.055,.147,.084,8),poleMat,lamps.length);
+    g.add(r3Fixed(collars),r3Fixed(caps));
     lamps.forEach(([x, z], i) => {
       const applyLamp = (lx, lz) => {
         dummy.rotation.set(0,0,0); dummy.scale.setScalar(1);
         dummy.position.set(lx, 0.95, lz); dummy.updateMatrix(); poleMesh.setMatrixAt(i, dummy.matrix);
         dummy.position.set(lx, 1.82, lz); dummy.updateMatrix(); headMesh.setMatrixAt(i, dummy.matrix);
         poleMesh.instanceMatrix.needsUpdate = true; headMesh.instanceMatrix.needsUpdate = true;
+        dummy.position.y=.265; dummy.updateMatrix(); collars.setMatrixAt(i,dummy.matrix);
+        dummy.position.y=1.924; dummy.updateMatrix(); caps.setMatrixAt(i,dummy.matrix);
+        collars.instanceMatrix.needsUpdate=caps.instanceMatrix.needsUpdate=true;
+        collars.boundingSphere=caps.boundingSphere=null;
       };
       applyLamp(x, z);
       const pos = { x, z };
@@ -3197,9 +3174,9 @@ export class ChangshaLowPolyWorld {
         getPos: () => pos, setPos: (nx, nz) => { pos.x = nx; pos.z = nz; applyLamp(nx, nz); } });
     });
     poleMesh.castShadow = true;
-    g.add(poleMesh, headMesh);
+    g.add(r3Fixed(poleMesh), r3Fixed(headMesh));
     // 五一广场路口斑马线
-    const zebraMat = new THREE.MeshBasicMaterial({ color: 0xe8e8e2, transparent: true, opacity: 0.75, depthWrite: false });
+    const zebraMat = new THREE.MeshBasicMaterial({ map:r3Wear(this), color: 0xe8e8e2, transparent: true, opacity: 0.75, depthWrite: false });
     const zebra = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.55, 2.6), zebraMat, 24);
     let zi = 0;
     for (let i = 0; i < 6; i++) for (const [x, z, ry] of [[-2.8 + i * 1.1, -1.2, 0], [-2.8 + i * 1.1, -11.8, 0], [-4.6, -9.4 + i * 1.1, Math.PI/2], [6.2, -9.4 + i * 1.1, Math.PI/2]]) {
@@ -3207,7 +3184,7 @@ export class ChangshaLowPolyWorld {
       zebra.setMatrixAt(zi++, dummy.matrix);
     }
     zebra.renderOrder = 2;
-    g.add(zebra);
+    g.add(r3Fixed(zebra));
     this.scene.add(g);
   }
 
@@ -3260,6 +3237,17 @@ export class ChangshaLowPolyWorld {
       box(cx, cz, ry, 0, 1.12, 0, 2.0, 0.07, 0.62, 0x2e6f73);            // 顶棚（俯视读青色）
       box(cx, cz, ry, 0, 0.55, -0.26, 1.9, 0.85, 0.04, 0x9fc4cc);        // 玻璃背板
       box(cx, cz, ry, 0, 0.34, -0.12, 1.6, 0.07, 0.3, 0x8a6a4a);         // 长椅
+      for(const u of [-.66,0,.66]) {
+        box(cx,cz,ry,u,.219,-.1,.05,.21,.17,0x35414a);
+        box(cx,cz,ry,u,.45,-.19,.044,.27,.045,0x35414a);
+      }
+      for(const v of [.46,.54]) box(cx,cz,ry,0,v,-.176,1.59,.06,.034,0xac7246);
+      box(cx,cz,ry,.57,.801,-.224,.48,.367,.019,0xf5ebcd);
+      for(let j=0;j<4;j++) box(cx,cz,ry,.57,.91-.067*j,-.211,.39,.024,.013,j%2?0x387675:0xbd533c);
+      for(const u of [-.79,.79]) {
+        cyl(cx,cz,ry,u,.287,.239,.053,.358,0x35414a);
+        cyl(cx,cz,ry,u,.408,.239,.055,.046,0xf2c46a);
+      }
       cyl(cx, cz, ry, -0.92, 0.53, 0.18, 0.035, 1.06, 0x3a4046);
       cyl(cx, cz, ry, 0.92, 0.53, 0.18, 0.035, 1.06, 0x3a4046);
       cyl(cx, cz, ry, 1.28, 0.62, 0.1, 0.03, 1.24, 0x3a4046);            // 站牌杆
@@ -3280,6 +3268,11 @@ export class ChangshaLowPolyWorld {
       const s = electric ? 1.18 : 1.0;
       const wheel = (ox) => { const [wx, wz] = rot(ry, ox * s, 0); rings.push({ x: cx + wx, y: 0.15 * s, z: cz + wz, ry, r: 0.15 * s, color: 0x22262a }); };
       wheel(-0.2); wheel(0.2);
+      for(const u of [-.2,.2]) {
+        cyl(cx,cz,ry,u*s,.157*s,0,.032,.104,color,0,Math.PI/2);
+        box(cx,cz,ry,u*s,.249*s,0,.025,.195*s,.03,0x4b5459);
+      }
+      box(cx,cz,ry,.221*s,.368*s,0,.032,.124,.034,0xbbc3c4);
       box(cx, cz, ry, 0, 0.28 * s, 0, 0.44 * s, 0.08, 0.08, color, electric ? 0 : 0.18); // 车架斜梁
       box(cx, cz, ry, -0.2 * s, 0.32 * s, 0, 0.3, 0.05, 0.14, color);                 // 后挡泥板（俯视读色）
       box(cx, cz, ry, -0.16 * s, 0.38 * s, 0, 0.16, 0.05, 0.11, 0x2b2b2b);              // 车座
@@ -3344,6 +3337,12 @@ export class ChangshaLowPolyWorld {
       const [cx, cz] = p;
       box(cx, cz, 0, 0, 0.14, 0, 0.72, 0.05, 0.72, 0xb9b2a4);            // 树池边框
       box(cx, cz, 0, 0, 0.165, 0, 0.58, 0.03, 0.58, 0x4a3a2a);           // 树池土面
+      for(let k=0;k<4;k++) {
+        const ry=k*Math.PI/2;
+        box(cx,cz,ry,0,.212,.322,.652,.115,.052,0x938579);
+        box(cx,cz,ry,0,.247,.212,.421,.134,.143,0x477342);
+        if(!this.isMobile || k%2===0) box(cx,cz,ry,.094,.331,.208,.083,.064,.081,k%2?0xe88863:0xffc665);
+      }
       cyl(cx, cz, 0, 0, 0.62, 0, 0.07, 0.95, 0x6e5a48);
       const s = 0.62 + rnd() * 0.26;
       [[0, 1.5, 0, 0.78], [0.42, 1.26, 0.18, 0.55], [-0.4, 1.3, -0.16, 0.5]].forEach(([ox, oy, oz, bs]) =>
@@ -3375,10 +3374,16 @@ export class ChangshaLowPolyWorld {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.castShadow = false; mesh.receiveShadow = false;
-      this.scene.add(mesh);
+      this.scene.add(r3Fixed(mesh));
       return mesh;
     };
-    const stdMat = () => new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.05 });
+    for(const [x,z] of bins){
+      cyl(x,z,0,0,.538,0,.171,.043,0x253139);
+      cyl(x,z,0,0,.565,0,.116,.015,0x101820);
+      cyl(x,z,0,0,.423,0,.158,.036,0xb6c1b0);
+    }
+    const streetMaterial = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.05 });
+    const stdMat = () => streetMaterial;
     commit(boxes, new THREE.BoxGeometry(1, 1, 1), stdMat(), (b, i, mesh) => {
       dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0, b.ry, b.rz || 0);
       dummy.scale.set(b.sx, b.sy, b.sz); dummy.updateMatrix();
@@ -3418,7 +3423,7 @@ export class ChangshaLowPolyWorld {
     });
     // 斑马线条
     const zebraMesh = commit(zebras, new THREE.PlaneGeometry(0.5, 2.2),
-      new THREE.MeshBasicMaterial({ color: 0xe8e8e2, transparent: true, opacity: 0.7, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ map:r3Wear(this), color: 0xe8e8e2, transparent: true, opacity: 0.7, depthWrite: false }),
       ([x, z, ry], i, mesh) => {
         dummy.position.set(x, 0.155, z); dummy.rotation.set(-Math.PI / 2, 0, ry);
         dummy.scale.setScalar(1); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
@@ -3765,9 +3770,10 @@ export class ChangshaLowPolyWorld {
     this._playerHeading = Math.PI;
 
     const citizenShirts = [0xc98a3d, 0x4a7ba6, 0xc25e7e, 0x7768a8, 0x4a9aa8, 0x7a9a52];
-    const skins = [0xe8c39a, 0xdbb088, 0xf0cda6, 0xd4a87c, 0xe8c39a, 0xdbb088];
+    const makeCitizen = r3Crowd(this);
+    const skins = [0xe8c39a, 0xb87956, 0xf0cda6, 0xd4a87c, 0x99613f, 0xdbb088];
     citizenShirts.forEach((c, i) => {
-      const m = makeSim(c, false, skins[i]); m.scale.setScalar(0.62);
+      const m = makeCitizen(c, i, skins[i]); m.scale.setScalar(0.62);
       const bx = 0.2 + (i % 3) * 0.9, bz = 14 + i * 4.2; // 市民只在黄兴步行街走动，不穿楼
       m.position.set(bx, 0.15, bz);
       this.scene.add(m);
@@ -3783,12 +3789,14 @@ export class ChangshaLowPolyWorld {
   // 行走动画：步频/摆幅随速度，身体起伏 + 前倾 + 转向侧倾
   animateSimWalk(mesh, speed, walkPhase, lean = 0) {
     const amp = Math.min(0.62, speed * 0.24);
-    const swing = Math.sin(walkPhase) * amp;
+    const swing = Math.sin(walkPhase * (mesh.userData.cadence || 1)) * amp * (mesh.userData.stride || 1);
     mesh.userData.legs[0].rotation.x = swing;
     mesh.userData.legs[1].rotation.x = -swing;
     if (mesh.userData.arms) {
       mesh.userData.arms[0].rotation.x = -swing * 0.75;
       mesh.userData.arms[1].rotation.x = swing * 0.75;
+      if (mesh.userData.carry === 1) mesh.userData.arms[1].rotation.x = swing * .32;
+      if (mesh.userData.carry === 2) mesh.userData.arms[1].rotation.x = -1.04 + swing * .14;
     }
     mesh.rotation.x = Math.min(0.14, speed * 0.035);
     mesh.rotation.z = lean;
@@ -4358,6 +4366,7 @@ export class ChangshaLowPolyWorld {
       }
     }
 
+    this._r3People();
     // 多通道渲染：MSAA 离屏（含深度）→ 合成 Shader；无 WebGL2 时直出
     if (this.post) {
       this.post.uniforms.time.value = t;
@@ -4446,4 +4455,320 @@ export class ChangshaLowPolyWorld {
       b.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%) scale(${1 + 0.12 * Math.sin(age * Math.PI)})`;
     }
   }
+}
+
+// R3 | 以下仅创建绘制数据，不向碰撞、拾取、路线或地标遮挡表注册对象。
+function r3Fixed(obj) {
+  obj.updateMatrix(); obj.matrixAutoUpdate = false;
+  return obj;
+}
+
+// 市民仍由原来的根节点、肩、髋驱动。两种几何按可见部件紧凑写入，无逐帧克隆。
+function r3Crowd(world) {
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.83 });
+  const batches = [new THREE.BoxGeometry(), new THREE.SphereGeometry(1, 9, 6)].map(geo => {
+    const mesh = new THREE.InstancedMesh(geo, mat, 192);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.setColorAt(0, new THREE.Color());
+    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    mesh.count = 0; mesh.frustumCulled = false;
+    world.scene.add(r3Fixed(mesh)); return mesh;
+  });
+  const people = [], temp = new THREE.Object3D(), matrix = new THREE.Matrix4();
+  world._r3People = () => {
+    const reduced = world.isMobile || world._softwareGL || world._quality > 0;
+    const radius = world._quality === 2 ? 10 : reduced ? 19 : 38;
+    batches[0].count = batches[1].count = 0;
+    for (let i = 0; i < people.length; i++) {
+      const { root, parts, nearCount } = people[i];
+      if (!root.visible) continue;
+      const x = root.position.x - world.camTarget.x, z = root.position.z - world.camTarget.z;
+      const d2 = x*x + z*z;
+      if (d2 > 85*85) continue;
+      root.updateMatrixWorld(true);
+      const end = d2 < radius*radius ? parts.length : nearCount;
+      for (let j = 0; j < end; j++) {
+        const p = parts[j], b = p.batch;
+        matrix.multiplyMatrices(p.joint.matrixWorld, p.local);
+        b.setMatrixAt(b.count, matrix); b.setColorAt(b.count++, p.color);
+      }
+    }
+    for (let j = 0; j < 2; j++) {
+      const b = batches[j]; b.visible = b.count > 0;
+      if (b.visible) { b.instanceMatrix.needsUpdate = true; b.instanceColor.needsUpdate = true; }
+    }
+  };
+  return (shirt, i, skin) => {
+    const root = new THREE.Group(), parts = [];
+    const joint = (parent, x, y, z) => {
+      const o = new THREE.Group(); o.position.set(x,y,z); parent.add(o); return o;
+    };
+    const body = joint(root,0,0,0);
+    const width = [1.04,.86,.95,1.14,.91,1.08][i];
+    body.scale.set(width,[1.07,.94,1.02,.89,1.1,.98][i],width);
+    body.rotation.y = [.05,-.08,.12,-.04,.03,-.1][i];
+    const face = joint(body,0,1.84,0); face.rotation.y = [-.21,.08,.32,-.18,.15,-.07][i];
+    const part = (j,c,x,y,z,w,h,d,round=0,tilt=0) => {
+      temp.position.set(x,y,z); temp.scale.set(w,h,d); temp.rotation.set(0,0,tilt); temp.updateMatrix();
+      parts.push({ joint:j, color:new THREE.Color(c), local:temp.matrix.clone(), batch:batches[round] });
+    };
+    const hair = [0x302420,0x683c2b,0x1d2030,0x383031,0x251e1c,0x63564b][i];
+    const pants = [0x243a51,0xd8c7ab,0x453344,0x344940,0x344161,0x735041][i];
+    const shoes = [0x773f2a,0xf6efde,0x332739,0x273036,0xe9ad50,0xb6553d][i];
+    const accent = [0x244653,0xb34e33,0xf4cc93,0xf2d39e,0x992e35,0x283348][i];
+    const legs = [], arms = [];
+    for (const s of [-1,1]) {
+      const hip = joint(body,s*.15,.8,0), arm = joint(body,s*.39,1.48,0);
+      legs.push(hip); arms.push(arm); arm.rotation.z = s*.10;
+      part(hip,pants,0,-.35,0,.225,.71,.235);
+      part(hip,shoes,0,-.72,.05,.24,.13,.36);
+      part(arm,shirt,0,-.25,0,.17,.56,.2);
+      part(arm,skin,0,-.59,0,.088,.12,.094,1);
+    }
+    Object.assign(root.userData,{ legs,arms, cadence:[.89,1.12,1.03,.93,1.16,.98][i], stride:[1.12,.85,.96,.87,1.05,.93][i], carry:i%3 });
+    part(body,shirt,0,1.18,0,.675,.82,.406);
+    part(face,skin,0,0,0,.26,.294,.253,1);
+    part(face,hair,0,.14,-.045,.28,.194,.267,1);
+    const nearCount = parts.length;
+    for (const s of [-1,1]) {
+      part(face,0x271f1c,s*.098,.002,.235,.022,.029,.014,1);
+      part(face,skin,s*.25,-.012,0,.04,.065,.048,1);
+      part(legs[s>0?1:0],0xede6d9,0,-.778,.052,.246,.032,.37);
+      part(body,accent,.11*s,1.54,.209,.18,.055,.024,0,s*.43);
+    }
+    part(body,pants,0,.82,0,.684,.064,.415);
+    if (i===0 || i===4) {
+      part(face,accent,0,.234,0,.294,.145,.29,1);
+      part(face,accent,0,.167,.22,.42,.034,.31);
+    } else if (i===1 || i===2) {
+      part(face,hair,0,-.035,-.181,.273,i===1?.32:.23,.154,1);
+      part(face,hair,.07,i===1?.298:.04,-.21,.135,.145,.132,1);
+    } else part(face,hair,-.12,.117,.119,.148,.109,.134,1,-.4);
+    if (i%3===0) {
+      part(body,accent,0,1.23,-.304,.52,.605,.254);
+      part(body,pants,0,1.105,-.44,.404,.22,.066);
+      for (const s of [-1,1]) part(body,accent,s*.248,1.317,.214,.058,.568,.032);
+    } else if (i%3===1) {
+      for (const s of [-1,1]) part(arms[1],pants,0,-.721,s*.074,.028,.223,.024);
+      part(arms[1],accent,0,-.97,0,.216,.335,.394);
+      part(arms[1],0xffe6b3,.11,-.96,0,.014,.073,.22);
+    } else {
+      part(arms[1],0x1e2831,0,-.68,.095,.154,.046,.263);
+      part(arms[1],0x75b3cb,0,-.706,.095,.131,.009,.22);
+    }
+    people.push({root,parts,nearCount}); return root;
+  };
+}
+
+// 静态工具：同一父节点内的构件只提交一批，所有颜色均为实例色。
+function r3Kit(world, parent) {
+  world._r3Cube ||= new THREE.BoxGeometry();
+  world._r3Metal ||= new THREE.MeshStandardMaterial({roughness:.56,metalness:.22});
+  world._r3Light ||= new THREE.MeshBasicMaterial();
+  const temp = new THREE.Object3D(), color = new THREE.Color();
+  const solid = [], glow = [], up = new THREE.Vector3(0,1,0), delta = new THREE.Vector3();
+  const save = (c,lit) => { temp.updateMatrix(); (lit ? glow : solid).push([temp.matrix.clone(),c]); };
+  const box = (x,y,z,w,h,d,c,ry=0,lit=false) => {
+    temp.position.set(x,y,z); temp.rotation.set(0,ry,0); temp.scale.set(w,h,d); save(c,lit);
+  };
+  const beam = (a,b,r,c,lit=false) => {
+    delta.subVectors(b,a); temp.scale.set(r,delta.length()+r*.35,r);
+    temp.position.lerpVectors(a,b,.5); temp.quaternion.setFromUnitVectors(up,delta.normalize()); save(c,lit);
+  };
+  const finish = () => {
+    for (const list of [solid,glow]) {
+      if (!list.length) continue;
+      const m = new THREE.InstancedMesh(world._r3Cube,list===solid ? world._r3Metal : world._r3Light,list.length);
+      list.forEach(([matrix,c],i)=>{ m.setMatrixAt(i,matrix); m.setColorAt(i,color.set(c)); });
+      parent.add(r3Fixed(m));
+    }
+    r3Lighting(world);
+  };
+  return {box,beam,finish};
+}
+function r3Lighting(world) {
+  const evening = world._lightMode==='twilight' ? 1 : world._lightMode==='sunset' ? .64 : world._lightMode==='dawn' ? .25 : 0;
+  if (world._r3Light) world._r3Light.color.setScalar(.48+evening*.48);
+  if (world._r3Shops) world._r3Shops.color.setScalar(.98-evening*.19);
+  if (world._r3Windows) world._r3Windows.color.setScalar(.63+evening*.32);
+  if (world._r3Materials) for (const [m,level] of world._r3Materials) m.emissiveIntensity = evening*level;
+}
+function r3Map(canvas,world) {
+  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(world.isMobile ? 2 : 4,world.renderer.capabilities.getMaxAnisotropy()); return tex;
+}
+// 图集在初始化时一次烘焙。玻璃的反射和透视商品层在 Canvas 合成，避免多层透明排序。
+function r3Shops(world,words,palette,signs) {
+  const small = world.isMobile || world._softwareGL || world._quality>0;
+  const atlas = document.createElement('canvas'); atlas.width=atlas.height=small?1024:2048;
+  const g = atlas.getContext('2d'); g.scale(atlas.width/2048,atlas.height/2048);
+  const goods = ['招牌湘菜','桂花乌龙','鲜汤米粉','今日鲜食','秋日新款','手冲咖啡','新书上架','花艺定制'];
+  const panes=[],boards=[],kit=r3Kit(world,world.scene);
+  const rect=(c,x,y,w,h)=>{g.fillStyle=c;g.fillRect(x,y,w,h);};
+  const text=(t,x,y,s,c)=>{g.font=`bold ${s}px "PingFang SC", "Microsoft YaHei", sans-serif`; g.fillStyle=c; g.textAlign='center';g.textBaseline='middle';g.fillText(t,x,y);};
+  const plane=(out,i,x,y,z,ry,w,h,sign)=>{
+    const geo=new THREE.PlaneGeometry(w,h), uv=geo.attributes.uv;
+    for(let n=0;n<4;n++) uv.setXY(n,(i%4*512+4+504*uv.getX(n))/2048,1-(Math.floor(i/4)*1024+(sign?4:324)+(sign?312:696)*(1-uv.getY(n)))/2048);
+    if(sign) geo.rotateX(-.42);
+    geo.rotateY(ry).translate(x,y,z); out.push(geo);
+  };
+  signs.forEach((list,i)=>{
+    const [base,ink]=palette[i]; g.save();g.translate(i%4*512,Math.floor(i/4)*1024);
+    rect(base,0,0,512,320); rect(ink,15,34,482,252);rect(base,19,39,474,242);
+    g.save();g.scale(1,1.65);text(words[i],256,98,86,ink);g.restore();
+    rect('#392c29',0,320,512,704);
+    g.translate(0,320); g.scale(1,2);
+    const wall=g.createLinearGradient(0,0,0,352);wall.addColorStop(0,'#563d32');wall.addColorStop(.35,'#efbf81');wall.addColorStop(1,'#694a39');rect(wall,0,0,512,352);
+    for(let j=0;j<4;j++){
+      const x=54+j*135;rect('#34292a',x,0,3,42);rect('#fff1bb',x-23,42,49,9);
+      const halo=g.createRadialGradient(x,52,0,x,52,74);halo.addColorStop(0,'#ffe49ec9');halo.addColorStop(1,'#ffba6400');rect(halo,x-75,0,150,128);
+    }
+    if(i===4){
+      rect('#594139',18,96,476,7);
+      for(let j=0;j<6;j++) {g.save();g.translate(53+78*j,123);g.fillStyle=[ink,'#224153',base][j%3];g.beginPath();g.moveTo(-14,0);g.lineTo(-36,24);g.lineTo(-22,49);g.lineTo(-19,41);g.lineTo(-22,121);g.lineTo(23,121);g.lineTo(19,42);g.lineTo(25,49);g.lineTo(36,22);g.lineTo(13,0);g.fill();rect('#4e3421',-2,-23,4,28);g.restore();}
+    }else{
+      for(let row=0;row<3;row++){
+        const y=153+row*64;rect('#593d32',20,y,475,11);
+        for(let j=0;j<21;j++){
+          const x=25+j*22,h=20+(j*17+i*13+row*9)%34;
+          const c=[ink,base,'#b94d35','#e6b154','#374947'][(i+j+row)%5];
+          if(i===7){rect('#374b31',x,y-h,7,h);rect(c,x-6,y-h,21,17);}
+          else if(i===6) rect(c,x,y-h,18,h);
+          else if(i===1||i===3||i===5){rect(c,x,y-h,15,h);rect(c,x+4,y-h-7,8,8);rect(ink,x,y-h*.6,15,7);}
+          else if(!(j%3)){rect('#e7c9a1',x,y-13,41,13);rect('#8d3923',x+5,y-20,30,7);}
+        }
+      }
+    }
+    rect('#31272a',0,293,512,59);rect(base,19,122,121,141);rect(ink,25,130,109,85);text(goods[i].slice(0,2),80,173,36,base);text(goods[i],80,239,23,ink);
+    rect('#23557838',0,0,512,352);g.transform(1,0,-.44,1,0,0);rect('#c0e4ff38',222,0,68,352);rect('#ffffff26',303,0,13,352);rect('#bedcf333',485,0,99,352);g.restore();
+    list.forEach(([x,y,z,ry,w])=>{
+      plane(boards,i,x,y+.04,z,ry,w,.56,true);
+      plane(panes,i,x,.38,z,ry,w,.52,false);
+      const s=Math.sin(ry),c=Math.cos(ry);
+      const bar=(u,v,f,a,b,d,color,lit=false)=>kit.box(x+c*u+s*f,v,z-s*u+c*f,a,b,d,color,ry,lit);
+      for(const u of [-.49,-.12,.15,.49]) bar(u*w,.52,.02,.031,.8,.054,0x30383d);
+      bar(0,.776,0,w,.27,.038,0x253743);
+      bar(0,.65,.027,w,.033,.048,0xc99457);
+      bar(.103*w,.397,.066,.019,.162,.032,0xf4ca87);
+      bar(0,.944,.297,w*.98,.028,.028,ink,true);
+      if(!small) for(let j=-3;j<=3;j++)bar(j*w*.14,.999,.133,w*.066,.027,.35,ink);
+    });
+  });
+  const map=r3Map(atlas,world);
+  for(const list of [boards,panes]) if(list.length){
+    const mat=new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide});
+    if(list===boards) world._r3Shops=mat; else world._r3Windows=mat;
+    world.scene.add(r3Fixed(new THREE.Mesh(mergeGeometries(list),mat)));
+    list.forEach(p=>p.dispose());
+  }
+  kit.finish();
+}
+
+function r3Landmark(world,id,model) {
+  if (id!=='ifs' && id!=='xihu') return;
+  const tower=id==='ifs';
+  // 未知替换模型保留热插拔能力，不盲贴原版装饰。
+  if(!model.getObjectByName(tower?'T1_Lower':'Roof_3')) return;
+  const kit=r3Kit(world,model), reduced=world.isMobile || world._softwareGL || world._quality>0;
+  const materials=world._r3Materials ||= new Map();
+  const levels={IFS_TopGold:.33,IFS_CornerLED:.36,IFS_LedDash:.42,IFS_GoldRib:.18,DF_WarmWin:.69,DF_Gold:.38,DF_Vermilion:.12,DF_Wall:.15,DF_Stone:.045,DF_TileRoof:.055};
+  model.traverse(m=>{
+    if(!m.isMesh) return;
+    const material=m.material;
+    if(material.emissive && levels[material.name]!=null){
+      material.emissive.setHex(0xffa04a); materials.set(material,levels[material.name]);
+    }
+    if(material.name==='IFS_Glass'){material.roughness=.27;material.metalness=.42;material.color.setHex(0x5587a5);}
+    r3Fixed(m);
+  });
+  const side=(k,cx,cz)=>{
+    const ry=k*Math.PI/2, s=Math.sin(ry),c=Math.cos(ry);
+    const point=(u,y,v)=>new THREE.Vector3(cx+c*u+s*v,y,cz-s*u+c*v);
+    const box=(u,y,v,w,h,d,col,lit=false)=>kit.box(cx+c*u+s*v,y,cz-s*u+c*v,w,h,d,col,ry,lit);
+    return {point,box};
+  };
+  if(tower){
+    for(const name of ['T1_Lower','T1_Mid','T1_Crown','T2_Lower','T2_Upper']){
+      const panel=model.getObjectByName(name); if(!panel?.geometry) continue;
+      panel.geometry.computeBoundingBox(); const {min,max}=panel.geometry.boundingBox;
+      const crown=/Crown|Upper/.test(name), height=max.y-min.y;
+      for(let k=0;k<4;k++){
+        const {box}=side(k,(min.x+max.x)/2,(min.z+max.z)/2);
+        const w=k%2?max.z-min.z:max.x-min.x, depth=(k%2?max.x-min.x:max.z-min.z)/2;
+        const n=reduced?6:10;
+        for(let j=0;j<=n;j++) box(w*(j/n-.5),(min.y+max.y)/2,depth+.012,.021,height,.033,crown?0xf2c480:0x9db7c2,crown && j%2===0);
+        for(let j=1;j<height/(reduced?.92:.56);j++){
+          const y=min.y+j*(reduced?.92:.56);
+          box(0,y,depth+.009,w,.038,.028,0x29485e);
+          if(j%3!==k%3)box(w*((j*7+k*3)%9-4)/12,y-.11,depth+.007,w*.19,.119,.012,(j+k)%3?0xffd799:0xa6d6f0,true);
+        }
+        if(crown)box(0,max.y-.19,depth+.028,w,.054,.051,0xffc571,true);
+      }
+    }
+    for(const k of [0,2]){
+      const {box}=side(k,0,0);
+      for(let j=-5;j<=5;j+=2){
+        box(j,.79,3.114,1.8,.99,.026,0x234257);
+        for(const u of [-.86,-.33,0,.33,.86])box(j+u,.79,3.15,.043,.99,.053,0xb79965);
+        box(j,1.24,3.17,1.76,.048,.06,0xffd297,true);
+        if(Math.abs(j)===1){box(j,1.31,3.24,1.91,.075,.31,0xb9b6a8);box(j,1.295,3.399,1.9,.032,.021,0xffe4af,true);}
+      }
+      box(0,3.37,3.34,13.85,.032,.024,0x83c4ef,true);
+    }
+  } else {
+    const red=0x8f271d, gold=0xf2ae50;
+    for(let k=0;k<4;k++){
+      const {point,box}=side(k,0,0);
+      box(0,.401,2.194,4.4,.064,.038,0xd6bd99);
+      for(let a=-4;a<=4;a++) if(k!==0||Math.abs(a)>1)box(a*.45,.212,2.204,.019,.32,.018,0x796a59);
+      for(let l=0;l<4;l++){
+        const y=[1.70,2.86,3.96,5][l], e=2.05-l*.22, rail=e-.395, floor=[1.01,2.23,3.39,4.49][l];
+        box(0,floor+.164,rail,2*rail,.042,.048,red);
+        const n=reduced?6:10;
+        for(let j=0;j<n;j++)box(rail*(2*j/n-1),floor+.091,rail,.036,.192,.036,red);
+        for(const u of [-.8,-.4,0,.4,.8]) {
+          box(u*rail,(floor+y)/2,rail-.14,.061,y-floor,.061,red);
+          box(u*rail,y-.066,rail-.14,.132,.075,.127,gold);
+        }
+        for(const s of [-1,1]){
+          kit.beam(point(0,y,e),point(s*e,y+.24,e),.044,gold,true);
+          const u=s*rail*.86;
+          box(u,y-.024,rail,.019,.262,.019,red);
+          box(u,y-.201,rail,.137,.19,.137,0xff592a,true);
+          for(const v of [-.10,.10]) box(u,y-.201+v,rail,.104,.027,.104,gold,true);
+          box(u,y-.365,rail,.022,.12,.022,red);
+        }
+        // 四段瓦坡与 GLB 的环形顶点吻合，中心低、翼角高。
+        const mid=l===3?[0,.093,.273,.512,.8]:[0,.061,.178,.333,.52];
+        const edge=[.24,.127,.052,.011,0], count=reduced?3:7;
+        for(let j=-count+1;j<=count;j++){
+          const t=j/count; let prev;
+          for(let a=0;a<=4;a++){
+            const radius=e*(1-a*.22);
+            const p=point(t*radius,y+mid[a]+edge[a]*Math.abs(t)+.014,radius);
+            if(prev)kit.beam(prev,p,j===count?.054:.024,j===count?0xbe8544:0x40505b);
+            prev=p;
+          }
+        }
+      }
+    }
+    const c=document.createElement('canvas');c.width=512;c.height=144;
+    const g=c.getContext('2d');g.fillStyle='#242224';g.fillRect(0,0,512,144);g.strokeStyle='#bc904c';g.lineWidth=7;g.strokeRect(7,7,498,130);
+    g.font='bold 96px KaiTi,serif';g.textAlign='center';g.fillStyle='#ffd583';g.fillText('杜甫江阁',256,104);
+    const plaque=new THREE.Mesh(new THREE.PlaneGeometry(1.12,.315),new THREE.MeshBasicMaterial({map:r3Map(c,world)}));
+    plaque.position.set(0,1.49,1.67);model.add(r3Fixed(plaque));
+  }
+  kit.finish();
+}
+
+function r3Wear(world){
+  if(world._r3Wear) return world._r3Wear;
+  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=512;
+  const g=canvas.getContext('2d');g.fillStyle='#f4f2e8';g.fillRect(0,0,128,512);
+  for(let i=1;i<=740;i++){
+    const x=(i*73)%128,y=(i*i*11+i*23)%511;
+    g.fillStyle=i%5?'#907f7440':'#5b5d5a85';g.fillRect(x,y,1+i%5,1+i%3);
+    g.clearRect(i%2?0:128-i%9,y,i%9,i%6);
+  }
+  return world._r3Wear=r3Map(canvas,world);
 }
