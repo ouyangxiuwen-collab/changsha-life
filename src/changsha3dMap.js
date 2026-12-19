@@ -1,5 +1,6 @@
 // 长沙人生 · 1:1 真实长沙 GPS 经纬度 3D 地图 + 电影级 GLB 模型热插拔引擎
 import * as THREE from 'three';
+import { mergeGeometries } from '../utils/BufferGeometryUtils.js';
 import { GLTFLoader } from '../vendor/GLTFLoader.js';
 import { RoomEnvironment } from '../vendor/RoomEnvironment.js';
 
@@ -418,7 +419,7 @@ export class ChangshaLowPolyWorld {
         ' vec3 col=texture2D(tDiffuse,vUv).rgb;',
         // 空气透视：距离越远越融入天光（真实航拍的层次感）
         ' float hf=(1.0-exp(-max(dist-70.0,0.0)*0.0032))*hazeStrength;',
-        ' if(dist>250.0) hf*=0.30;',
+        ' hf*=1.0-0.70*smoothstep(275.0,cameraFar,dist);',
         ' col=mix(col,hazeColor,clamp(hf,0.0,0.72));',
         // ACES 电影调色 + 饱和/对比微调
         ' col*=exposure;',
@@ -587,6 +588,18 @@ export class ChangshaLowPolyWorld {
               ctx.fillStyle = 'rgba(10,16,22,0.18)'; ctx.fillRect(x + px, y + py + wh - 3, ww, 3);
               ctx.fillStyle = 'rgba(10,16,22,0.22)'; ctx.fillRect(x + 15, y + py, 2, wh);
               // 窗下积尘和沿窗角的雨痕；避开玻璃幕墙。
+              // 窗洞内侧压暗、外窗台接光；不起第二张法线贴图。
+              ctx.fillStyle = 'rgba(13,22,28,0.38)';
+              ctx.fillRect(x + px, y + py, ww, 2);
+              ctx.fillRect(x + px, y + py + 2, 2, wh - 2);
+              ctx.fillStyle = 'rgba(248,240,217,0.48)';
+              ctx.fillRect(x + px - 1, y + py + wh, ww + 2, 1);
+              if (st.ac && r > 0.78) {
+                ctx.fillStyle = 'rgba(245,232,204,0.10)';
+                ctx.fillRect(x, y + 3, 32, 27);
+                ctx.fillStyle = 'rgba(62,47,31,0.15)';
+                ctx.fillRect(x + px, y + 26, 1 + r, 6);
+              }
               if (st.ac && r < 0.46) {
                 ctx.fillStyle = 'rgba(49,44,36,0.15)';
                 ctx.fillRect(x + px - 1, y + 25, ww + 2, 2);
@@ -729,6 +742,21 @@ export class ChangshaLowPolyWorld {
           { ...gpsToWorld(REAL_GPS.spot_oilfactory.lat, REAL_GPS.spot_oilfactory.lng), r: 3.6 },
         ];
         const y0 = 0.12;
+        // 局部 +Z 指向街侧。沿用机电合批和它的阴影通道，限制额外顶点数。
+        let trimBudget = this.isMobile ? 330 : 810;
+        let ventBudget = this.isMobile ? 90 : 240;
+        const wallBox = (x, y, z, tx, tz, w, h, d, color) => {
+          const first = mechBucket.pos.length;
+          pushBox(mechBucket, 0, y, 0, w, h, d, color);
+          for (const data of [mechBucket.pos, mechBucket.norm]) {
+            const point = data === mechBucket.pos;
+            for (let j = first; j < data.length; j += 3) {
+              const u = data[j], v = data[j + 2];
+              data[j] = (point ? x : 0) + u * tx - v * tz;
+              data[j + 2] = (point ? z : 0) + u * tz + v * tx;
+            }
+          }
+        };
         const aoPolys = []; // 建筑轮廓（地面接触遮蔽烘焙用）
 
         // 2. 构造全部 1,604 栋纯 1:1 线性建筑 + 自动屋顶机电退台细节
@@ -813,7 +841,7 @@ export class ChangshaLowPolyWorld {
             const [x1, z1] = pts[i], [x2, z2] = pts[(i + 1) % pts.length];
             signedArea += (x1 * z2 - x2 * z1);
           }
-          const flip = signedArea > 0;
+          const flip = signedArea > 0; // +Y 向上，墙三角形 AB × up 的外侧为 (-dz,0,dx)
           const polyArea = Math.abs(signedArea) / 2;
           const hash1 = Math.abs(Math.sin(cx * 127.1 + cz * 311.7) * 43758.5453) % 1;
           const hash2 = Math.abs(Math.sin(cx * 269.5 + cz * 183.3) * 28001.8384) % 1;
@@ -861,7 +889,7 @@ export class ChangshaLowPolyWorld {
           const tint = [tintV + warm, tintV, tintV - warm];
           const baseH = Math.min(0.62, safeH * 0.32); // 底层裙房/门面段
 
-          let uAcc = 0;
+          let uAcc = 0, trimmed = false;
           for (let i = 0; i < pts.length; i++) {
             const pA = pts[i], pB = pts[(i + 1) % pts.length];
             const [ax, az] = flip ? pB : pA;
@@ -869,7 +897,7 @@ export class ChangshaLowPolyWorld {
             const dx = bx - ax, dz = bz - az;
             const len = Math.hypot(dx, dz);
             if (len < 0.08) continue;
-            const nx = dz / len, nz = -dx / len;
+            const nx = -dz / len, nz = dx / len;
             const u0 = uAcc * 0.13, u1 = (uAcc + len) * 0.13;
             uAcc += len;
 
@@ -887,6 +915,24 @@ export class ChangshaLowPolyWorld {
               const cb = [cBot[0] * tint[0], cBot[1] * tint[1], cBot[2] * tint[2]];
               const ct = [cTop[0] * tint[0], cTop[1] * tint[1], cTop[2] * tint[2]];
               wb.col.push(...cb, ...cb, ...ct, ...cb, ...ct, ...ct);
+            }
+
+            // 对齐窗格周期，每栋只选一面完整住宅墙，避免短边和转角悬挑。
+            if (tier === 'residential' && len > 1.04 && !trimmed && trimBudget >= 2 &&
+                Math.abs(cx) < 32 && Math.abs(cz) < 46) {
+              const bay = (Math.floor((u0 + u1) * 8) + 0.5) / 16;
+              const f = (bay - u0) / (u1 - u0);
+              const x = ax + dx * f, z = az + dz * f;
+              trimmed = true;
+              for (let y = y0 + 2.18 / 2.4; y + 0.2 < y1 && trimBudget >= 2; y += 1 / 2.4) {
+                const balcony = s === 4 && hash2 < 0.72;
+                const d = balcony ? 0.14 : 0.08;
+                wallBox(x + nx*d*0.45, y, z + nz*d*0.45, dx/len, dz/len,
+                  balcony ? 0.39 : 0.17, balcony ? 0.035 : 0.10, d, [0.62,0.61,0.55]);
+                wallBox(x + nx*d*0.95, y + 0.026, z + nz*d*0.95, dx/len, dz/len,
+                  balcony ? 0.39 : 0.10, balcony ? 0.085 : 0.055, 0.016, [0.18,0.22,0.23]);
+                trimBudget -= 2;
+              }
             }
 
             // 女儿墙：沿真实轮廓升起的屋顶边缘（航拍里最显精细度的细节）
@@ -931,6 +977,13 @@ export class ChangshaLowPolyWorld {
             const oz = (hash2 - 0.5) * Math.max(0, bd - md) * 0.7;
             const mechCol = [0.62 + hash2 * 0.16, 0.63 + hash2 * 0.16, 0.64 + hash2 * 0.15];
             pushBox(mechBucket, cx + ox, y1, cz + oz, mw, mh, md, mechCol);
+            if (safeH < 7 && mw > 0.45 && ventBudget >= 3) {
+              for (let j = -1; j <= 1; j++) {
+                pushBox(mechBucket, cx + ox + j * mw * 0.21, y1 + mh, cz + oz,
+                  mw * 0.13, 0.026, md * 0.68, [0.14,0.17,0.18]);
+              }
+              ventBudget -= 3;
+            }
             if (safeH >= 7.0) {
               pushBox(mechBucket, cx + ox * 0.6, y1 + mh, cz + oz * 0.6, mw * 0.55, 0.34, md * 0.55,
                 [mechCol[0] * 0.94, mechCol[1] * 0.94, mechCol[2] * 0.94]);
@@ -1045,7 +1098,7 @@ export class ChangshaLowPolyWorld {
             let totalLen = 0;
             for (let i = 1; i < r.p.length; i++) totalLen += Math.hypot(r.p[i][0] - r.p[i - 1][0], r.p[i][1] - r.p[i - 1][1]);
             if (totalLen < 1.0 && !isMain(r)) continue;
-            ctx.lineWidth = Math.max(1.5, (r.w || 0.9) * (typeof widthScale === 'function' ? widthScale(r) : widthScale) * pxPerUnit);
+            ctx.lineWidth = Math.max(dash ? 0.65 : 1.5, (r.w || 0.9) * (typeof widthScale === 'function' ? widthScale(r) : widthScale) * pxPerUnit);
             ctx.beginPath();
             traceSmoothRoad(r.p);
             ctx.stroke();
@@ -1055,17 +1108,53 @@ export class ChangshaLowPolyWorld {
 
         const isMain = (r) => r.c === 'trunk' || r.c === 'primary' || r.c === 'secondary';
         const isPrimary = (r) => r.c === 'trunk' || r.c === 'primary';
-        strokeRoads(() => true, r => isMain(r) ? 1.10 : 0.68, '#a09d92'); // 人行道/路沿（小巷不放大压楼）
-        strokeRoads(r => !isMain(r), 0.55, '#777775');                     // 支路与老街小巷（约8米宽，贴合老街尺度）
-        strokeRoads(isMain, 0.94, '#505356');                              // 主干道深沥青
+        // 小块重复图案仅参与一次 Canvas 烘焙，不新增 GPU 贴图。
+        let roadSeed = 1931;
+        const randRoad = () => (roadSeed = roadSeed * 16807 % 2147483647) / 2147483647;
+        const surface = (base, paving = false) => {
+          const tile = document.createElement('canvas'); tile.width = tile.height = 64;
+          const g = tile.getContext('2d');
+          g.fillStyle = base; g.fillRect(0, 0, 64, 64);
+          if (paving) {
+            g.fillStyle = 'rgba(55,53,48,.42)';
+            for (let y = 0; y < 64; y += 4) {
+              g.fillRect(0, y, 64, 0.7);
+              for (let x = y % 8; x < 64; x += 8) g.fillRect(x, y, 0.7, 4);
+            }
+          }
+          for (let j = 0; j < 2400; j++) {
+            g.fillStyle = randRoad() < 0.55 ? 'rgba(10,14,18,.11)' : 'rgba(207,197,174,.08)';
+            g.fillRect(randRoad()*64, randRoad()*64, 1, 1);
+          }
+          return ctx.createPattern(tile, 'repeat');
+        };
+        strokeRoads(() => true, r => isMain(r) ? 1.10 : 0.68, surface('#ada89c', true));
+        strokeRoads(isMain, 1.01, '#c2bbaa');
+        strokeRoads(isMain, 0.98, '#393c3e');
+        strokeRoads(r => !isMain(r), 0.55, surface('#777775'));
+        strokeRoads(isMain, 0.94, surface('#54585b'));
         // 沿原贝塞尔中心线烘焙重铺段和轮迹；宽度、间距按地图比例换算。
         ctx.lineCap = 'butt';
         const units = (...ds) => ds.map(d => d * pxPerUnit);
         strokeRoads(isMain, 0.89, 'rgba(32,31,30,0.16)', units(1.4, 5, 0.55, 9));
         strokeRoads(isPrimary, 0.72, 'rgba(218,210,196,0.12)');
         strokeRoads(isPrimary, 0.46, 'rgba(37,39,41,0.18)');
-        strokeRoads(isMain, 0.045, 'rgba(238,234,214,0.52)', units(0.65, 0.94));
-        strokeRoads(isPrimary, 0.03, 'rgba(238,192,106,0.32)', units(2.4, 2.7));
+        // 只在足够长的直路段内部加补丁和井盖，避开端点及中心线。
+        for (const r of osm.roads || []) {
+          if (!isMain(r) || !r.p) continue;
+          for (let j = 1; j < r.p.length; j++) {
+            const [x,z] = r.p[j-1], dx = r.p[j][0]-x, dz = r.p[j][1]-z;
+            if (Math.hypot(dx,dz) < 3.6 || randRoad() < 0.42) continue;
+            const f = 0.32 + randRoad()*0.36;
+            ctx.save(); ctx.translate(...toPx(x+dx*f,z+dz*f)); ctx.rotate(Math.atan2(dz,dx));
+            ctx.translate(0, (randRoad() < 0.5 ? -1 : 1) * r.w * pxPerUnit * 0.24);
+            ctx.fillStyle = 'rgba(26,30,33,.26)'; ctx.fillRect(-4,-1.7,8,3.4);
+            ctx.fillStyle = '#383c3d'; ctx.strokeStyle = '#85847c'; ctx.lineWidth = 0.48;
+            ctx.beginPath(); ctx.arc(0,0,1.22,0,Math.PI*2); ctx.fill(); ctx.stroke(); ctx.restore();
+          }
+        }
+        strokeRoads(r => isMain(r) && !isPrimary(r), 0.045, 'rgba(238,234,214,0.52)', units(0.65, 0.94));
+        strokeRoads(isPrimary, 0.036, 'rgba(238,192,106,0.45)', units(2.4, 2.7));
         ctx.lineCap = 'round';
 
         // 3c. 建筑落地接触遮蔽：沿每栋轮廓烘焙柔和暗晕（环境遮蔽感，建筑不再像贴纸浮在地面）
@@ -1265,15 +1354,15 @@ export class ChangshaLowPolyWorld {
       if (U) { U.exposure.value = 1.04; U.hazeColor.value.setHex(0x1d2c44); U.hazeStrength.value = 0.32; U.saturation.value = 1.03; }
     } else {
       this.scene.background.setHex(0x9fc6e4);
-      this.scene.fog.color.setHex(0xc3d0da); this.scene.fog.near = 94; this.scene.fog.far = 295;
+      this.scene.fog.color.setHex(0x94aabb); this.scene.fog.near = 82; this.scene.fog.far = 348;
       setSky(0x537fa8, 0xa3bfd3, 0xd8deda, 0xfff0d0);
-      this.hemi.color.setHex(0xdcebf7); this.hemi.groundColor.setHex(0x6e7a72); this.hemi.intensity = 0.62;
-      this.sun.color.setHex(0xffedd7); this.sun.intensity = 3.22;
-      this.sunDir.set(48, 72, 38).normalize();
+      this.hemi.color.setHex(0xdcebf7); this.hemi.groundColor.setHex(0x73786f); this.hemi.intensity = 0.59;
+      this.sun.color.setHex(0xfff1e0); this.sun.intensity = 3.36;
+      this.sunDir.set(56, 58, 32).normalize();
       this.cityGlow.intensity = 0;
       if (this.waterMat) this.waterMat.color.setHex(0x809c98);
       neon = 0.16; reflect = 0.10;
-      if (U) { U.exposure.value = 1.02; U.hazeColor.value.setHex(0xc3d0da); U.hazeStrength.value = 0.26; U.saturation.value = 1.04; }
+      if (U) { U.exposure.value = 1.02; U.hazeColor.value.setHex(0x94aabb); U.hazeStrength.value = 0.19; U.saturation.value = 1.04; }
     }
     // 天气修正：阴/多云压太阳抬环境光，雨雪雾收雾距降饱和，雨天地面湿润反光
     const wx = this._weather || 'clear';
@@ -1306,13 +1395,14 @@ export class ChangshaLowPolyWorld {
       sky.sunCol.value.multiplyScalar(1 - cloud);
     }
     if (U) U.hazeColor.value.copy(sky.bot.value);
-    else this.renderer.toneMappingExposure = mode === 'twilight' ? 1.08 : 1.0;
+    else this.renderer.toneMappingExposure = mode === 'twilight' ? 1.08 : mode === 'day' ? 1.02 : 1.0;
     if (this.waterMat) this.waterMat.roughness = wet ? 0.36 : 0.24;
     if (this.groundMat) { this.groundMat.roughness = wet ? 0.56 : 0.96; this.groundMat.envMapIntensity = wet ? 0.72 : 0.35; }
     this.applyRoadFinish();
     if (this.neonMats) this.neonMats.forEach(m => { m.opacity = neon; });
     if (this.reflectMats) this.reflectMats.forEach(m => { m.opacity = reflect * m.userData.base; });
     if (this.dufuGlowMats) this.dufuGlowMats.forEach(m => { m.emissiveIntensity = dufuGold * 0.45; });
+    if (this._transportLights) this._transportLights.color.setScalar(mode === 'twilight' ? 0.48 : 0.81);
     if (this.shoreLampMat) this.shoreLampMat.opacity = shoreLamp * 0.85;
     if (this.bridgeLampMat) this.bridgeLampMat.opacity = Math.max(neon, shoreLamp);
     if (this.skyUniforms) this.skyUniforms.sunDir.value.copy(this.sunDir);
@@ -2834,6 +2924,8 @@ export class ChangshaLowPolyWorld {
   buildInstancedTrees(parks) {
     if (this._treesBuilt) return;
     this._treesBuilt = true;
+    let treeSeed = 3301;
+    const randomTree = () => (treeSeed = treeSeed * 16807 % 2147483647) / 2147483647;
     const spots = [];
     const occupied = new Set();
     const tryAdd = (x, z, y = 0.1) => {
@@ -2858,25 +2950,25 @@ export class ChangshaLowPolyWorld {
       const area = (mxx - mnx) * (mxz - mnz);
       const tries = Math.min(260, Math.floor(area * 5));
       for (let i = 0; i < tries && spots.length < 240; i++) {
-        const x = mnx + Math.random() * (mxx - mnx), z = mnz + Math.random() * (mxz - mnz);
+        const x = mnx + randomTree() * (mxx - mnx), z = mnz + randomTree() * (mxz - mnz);
         if (inPoly(x, z, pts)) tryAdd(x, z);
       }
     }
-    for (let z = -44; z <= 72; z += 3.1) { // 湘江风光带行道树（沿弯曲岸线）
+    for (let z = -44; z <= 72; z += 2.45 + randomTree() * 1.32) { // 湘江风光带行道树（沿弯曲岸线）
       if (z > -3 && z < 3) continue; // 避开橘子洲大桥
-      tryAdd(shoreX(z) + 1.0 + (Math.random() - 0.5) * 0.7, z + (Math.random() - 0.5) * 1.2);
+      tryAdd(shoreX(z) + 1.0 + (randomTree() - 0.5) * 0.7, z + (randomTree() - 0.5) * 1.2);
     }
     // 橘子洲林荫：贴中心线两侧成排 + 内侧树丛（雕塑以北加密，南段避开草坪广场中轴）
     for (let z = -20; z <= 84; z += 2.6) {
       const cx = isleCenterX(z);
-      tryAdd(cx - 4.3 + (Math.random() - 0.5) * 0.8, z, 0.42);
-      tryAdd(cx + 4.3 + (Math.random() - 0.5) * 0.8, z + 1.3, 0.42);
-      if (z % 5.2 < 2.6) tryAdd(cx + (Math.random() > 0.5 ? -2.4 : 2.4), z + 0.7, 0.42);
+      tryAdd(cx - 4.3 + (randomTree() - 0.5) * 0.8, z, 0.42);
+      tryAdd(cx + 4.3 + (randomTree() - 0.5) * 0.8, z + 1.3, 0.42);
+      if (z % 5.2 < 2.6) tryAdd(cx + (randomTree() > 0.5 ? -2.4 : 2.4), z + 0.7, 0.42);
     }
     for (let z = 88; z <= 100; z += 3.0) { tryAdd(isleCenterX(z) - 3.3, z, 0.42); tryAdd(isleCenterX(z) + 3.3, z + 1.2, 0.42); }
     // 河西岳麓山远景绿地：密植树丛盖住裸露路网线框（只做远景，不建城区）
     for (let i = 0; i < 420; i++) {
-      const x = -118 + Math.random() * 48, z = -62 + Math.random() * 150;
+      const x = -118 + randomTree() * 48, z = -62 + randomTree() * 150;
       if (z > -13 && z < -2 && x > -82) continue; // 避开桥西引道
       tryAdd(x, z, 0.1);
     }
@@ -2889,9 +2981,9 @@ export class ChangshaLowPolyWorld {
 
     const N = spots.length;
     const trunkMesh = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.09, 0.15, 1.05, 6),
-      new THREE.MeshStandardMaterial({ color: 0x6e5a48, roughness: 0.92 }), N);
-    const canopyMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 });
+      new THREE.CylinderGeometry(0.061, 0.122, 1.05, 6),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }), N);
+    const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
     canopyMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = { value: 0 };
       this._treeShader = shader;
@@ -2905,25 +2997,37 @@ export class ChangshaLowPolyWorld {
          'transformed.z += cos(uTime * 1.05 + swayPh * 1.3) * swayAmt * 0.7;'].join(String.fromCharCode(10)));
     };
     canopyMat.customProgramCacheKey = () => 'tree-sway';
-    const canopyMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.85, 1), canopyMat, N * 5);
+    const crown = new THREE.IcosahedronGeometry(0.85, 1);
+    const pos = crown.attributes.position, shades = [];
+    for (let j = 0; j < pos.count; j++) {
+      const x = pos.getX(j), y = pos.getY(j), z = pos.getZ(j);
+      const k = 1 + 0.12 * Math.sin(17*x + 24*y - 11*z);
+      pos.setXYZ(j, x*k, y*k, z*k);
+      const light = 0.84 + 0.37*y;
+      shades.push(light*(1 + y*0.12), light, light*0.94);
+    }
+    crown.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
+    const canopyMesh = new THREE.InstancedMesh(crown, canopyMat, N * 5);
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
     const blobOffsets = [[0, 1.66, 0, 1], [0.52, 1.34, 0.22, 0.7], [-0.48, 1.4, -0.2, 0.64], [0.18, 1.18, -0.42, 0.55], [-0.22, 1.22, 0.44, 0.52]]; // 五球不规则树冠，告别棒棒糖
     spots.forEach(([x, z, gy], i) => {
-      const s = 0.55 + Math.random() * 0.42;
+      const s = 0.55 + randomTree() * 0.42;
       dummy.position.set(x, gy + 0.52 * s, z);
       dummy.scale.setScalar(s);
-      dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+      dummy.rotation.set(0, randomTree() * Math.PI * 2, 0);
       dummy.updateMatrix();
       trunkMesh.setMatrixAt(i, dummy.matrix);
+      trunkMesh.setColorAt(i, col.setHex(0x776452).multiplyScalar(0.64 + randomTree()*0.43));
+      const hue = 0.217 + randomTree()*0.102, value = 0.084 + randomTree()*0.057;
       blobOffsets.forEach(([ox, oy, oz, bs], b) => {
         dummy.position.set(x + ox * s, gy + oy * s, z + oz * s);
         dummy.scale.set(s * bs, s * bs * 0.84, s * bs);
-        dummy.rotation.set(Math.random() * 0.6, Math.random() * Math.PI * 2, Math.random() * 0.6);
+        dummy.rotation.set(randomTree() * 0.6, randomTree() * Math.PI * 2, randomTree() * 0.6);
         dummy.updateMatrix();
         const idx = i * 5 + b;
         canopyMesh.setMatrixAt(idx, dummy.matrix);
-        col.setHSL(0.30 + Math.random() * 0.04, 0.48 + Math.random() * 0.16, 0.085 + Math.random() * 0.05);
+        col.setHSL(hue + randomTree()*0.016, 0.42 + randomTree()*0.12, value * (b ? 0.85 : 1.14));
         canopyMesh.setColorAt(idx, col);
       });
     });
@@ -2989,7 +3093,7 @@ export class ChangshaLowPolyWorld {
         const dx = bx - ax, dz = bz - az;
         const len = Math.hypot(dx, dz);
         if (len < 0.7 || len > 5.0) continue;
-        const nx = -dz / len, nz = dx / len; // 外法线（实测墙面法线朝内，店招须取反朝街）
+        const nx = -dz / len, nz = dx / len; // 外法线（与墙面一致，店招朝街）
         const mx = (ax + bx) / 2, mz = (az + bz) / 2;
         // 判定是否临街边：边方向与街道平行、法线朝向街道、距轴线在阈值内
         let onStreet = false;
@@ -3007,7 +3111,7 @@ export class ChangshaLowPolyWorld {
         }
         if (!onStreet) continue;
         // 长边切段，每段一块店招
-        const chunks = Math.max(1, Math.round(len / 1.7));
+        const chunks = Math.max(1, Math.round(len / (Math.abs(mx) < 5 ? 1.32 : 1.53)));
         for (let k = 0; k < chunks; k++) {
           const t = (k + 0.5) / chunks;
           const px = ax + dx * t + nx * 0.07, pz = az + dz * t + nz * 0.07;
@@ -3246,7 +3350,7 @@ export class ChangshaLowPolyWorld {
         blobs.push({ x: cx + ox * s, y: oy * s, z: cz + oz * s, s: bs * s, hue: 0.29 + rnd() * 0.05, li: 0.07 + rnd() * 0.04 }));
       stats.trees++;
     };
-    for (let x = -21.6; x <= 25; x += 4.8) { streetTree(x, -9.55); streetTree(x + 2.4, -3.45); }
+    for (let x = -21.6; x <= 25; x += 4.15 + rnd()*1.3) { streetTree(x, -9.55); streetTree(x + 2.4, -3.45); }
     for (let z = -21.8; z <= 40; z += 4.4) { if (z > -11 && z < -2) continue; streetTree(-0.9, z); streetTree(3.3, z + 2.2); }
     for (let x = -19.5; x <= -8; x += 3.6) { streetTree(x, 24.9); streetTree(x + 1.8, 29.1); }
 
@@ -3295,12 +3399,16 @@ export class ChangshaLowPolyWorld {
       dummy.scale.setScalar(r.r); dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, col.setHex(r.color));
     });
-    commit(blobs, new THREE.IcosahedronGeometry(1, 1),
+    const streetCrowns = commit(blobs, new THREE.IcosahedronGeometry(1, 1),
       new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 }), (b, i, mesh) => {
         dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0.3, b.x * 1.7, 0.2);
         dummy.scale.set(b.s, b.s * 0.85, b.s); dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, col.setHSL(b.hue, 0.5, b.li));
       });
+    if (streetCrowns) {
+      streetCrowns.receiveShadow = true;
+      streetCrowns.castShadow = !this.isMobile && !this._softwareGL;
+    }
     // 垃圾桶（公交站旁）
     commit(bins, new THREE.CylinderGeometry(0.16, 0.13, 0.42, 8), stdMat(), ([x, z], i, mesh) => {
       dummy.position.set(x, 0.32, z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1);
@@ -3468,65 +3576,120 @@ export class ChangshaLowPolyWorld {
     const jzz = gpsToWorld(REAL_GPS.juzizhou.lat, REAL_GPS.juzizhou.lng);
     [[isleCenterX(6) - 3.6, 6], [isleCenterX(18) + 3.6, 18], [isleCenterX(30) - 3.6, 30], [shoreX(14) + 1, 14], [shoreX(-12) + 1, -12], [shoreX(30) + 1, 30], [23, -6], [23, 28], [-6, -18], [6, 36]].forEach(([x, z], i) => this.spawnTree(x, z, i % 2 ? 0x33582a : 0x406a33));
 
-    // 车辆：真实车漆配色（银/黑/白/出租黄）+ 深色玻璃舱 + 车灯 + 转动车轮
-    const carSpecs = [
-      { col: 0xe8b93c, w: 2.0, h: 0.62, dir: 1, lane: 0.95, speed: 5.2 },
-      { col: 0xd4d7da, w: 3.1, h: 0.92, dir: -1, lane: -0.95, speed: 3.9 },
-      { col: 0x33393f, w: 2.0, h: 0.62, dir: 1, lane: 0.95, speed: 6.0 },
-      { col: 0xf0f0ee, w: 2.0, h: 0.62, dir: -1, lane: -0.95, speed: 5.4 },
-      { col: 0x7a8894, w: 2.0, h: 0.62, dir: 1, lane: 0.95, speed: 4.6 },
-      { col: 0x8c4a42, w: 2.0, h: 0.62, dir: -1, lane: -0.95, speed: 5.8 }
-    ];
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1f2c38, roughness: 0.14, metalness: 0.35, envMapIntensity: 1.2 });
-    carSpecs.forEach((sp, i) => {
-      const g = new THREE.Group();
-      const paint = new THREE.MeshStandardMaterial({ color: sp.col, roughness: 0.32, metalness: 0.25, envMapIntensity: 0.9 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(sp.w, sp.h, 1.02), paint);
-      body.position.y = 0.5; body.castShadow = true;
-      const hood = new THREE.Mesh(new THREE.BoxGeometry(sp.w * 0.96, sp.h * 0.45, 0.96), paint);
-      hood.position.y = 0.5 + sp.h * 0.55;
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(sp.w * 0.52, 0.44, 0.86), glassMat);
-      cabin.position.set(-sp.w * 0.05, sp.h + 0.42, 0); cabin.castShadow = true;
-      g.add(body, hood, cabin);
-      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x191d21, roughness: 0.9 });
-      const wheels = [];
-      [[-sp.w * 0.32, -0.52], [sp.w * 0.32, -0.52], [-sp.w * 0.32, 0.52], [sp.w * 0.32, 0.52]].forEach(([wx, wz]) => {
-        const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.16, 12), wheelMat);
-        wh.rotation.x = Math.PI / 2; wh.position.set(wx, 0.23, wz); g.add(wh); wheels.push(wh);
-      });
-      const lightMat = new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xffe9a8, emissiveIntensity: 0.7 });
-      const tailMat = new THREE.MeshStandardMaterial({ color: 0xb03a30, emissive: 0x8c241c, emissiveIntensity: 0.6 });
-      [-0.3, 0.3].forEach(lz => {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.13, 0.24), lightMat);
-        hl.position.set(sp.w / 2 + 0.01, 0.55, lz); g.add(hl);
-        const tl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.24), tailMat);
-        tl.position.set(-sp.w / 2 - 0.01, 0.58, lz); g.add(tl);
-      });
-      if (sp.dir < 0) g.rotation.y = Math.PI;
-      g.position.set(-62 + i * 16, 0.14, -7.6 + sp.lane);
+    // 车船局部坐标合批。复用 GLTFLoader 已加载的工具；仅灯、车轮和尾迹独立运动或调光。
+    const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.16, envMapIntensity: 0.68 });
+    const glass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.19, metalness: 0.24, envMapIntensity: 0.85 });
+    const lamps = this._transportLights = new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xd8d8d8 });
+    const batch = (parts, material, shadow = false) => {
+      const mesh = new THREE.Mesh(mergeGeometries(parts), material);
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = material !== lamps;
+      return mesh;
+    };
+    const tint = (geo, hex) => {
+      const c = new THREE.Color(hex), colors = new Float32Array(geo.attributes.position.count * 3);
+      for (let i = 0; i < colors.length; i += 3) c.toArray(colors, i);
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return geo;
+    };
+    const part = (list, color, x,y,z, w,h,d, shape) => {
+      const geo = new THREE.BoxGeometry(w,h,d);
+      if (shape) {
+        const v = geo.attributes.position;
+        for (let i = 0; i < v.count; i++) v.setXYZ(i, ...shape(v.getX(i),v.getY(i),v.getZ(i)));
+        geo.computeVertexNormals();
+      }
+      list.push(tint(geo.translate(x,y,z), color));
+    };
+    // 轮轴沿局部 Z，轮辐与轮胎共用几何，保留滚动且无需额外轮毂 draw call。
+    const tire = [tint(new THREE.CylinderGeometry(0.14,0.14,0.09,12).rotateX(Math.PI/2), 0x202224)];
+    for (let i = 0; i < 3; i++) {
+      part(tire, 0xabb1b4, 0,0,0, 0.18,0.029,0.098);
+      tire[tire.length-1].rotateZ(i*Math.PI/3);
+    }
+    const wheel = batch(tire, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74 }));
+    const colors = [0xc89b40,0xbfc4c6,0x21272d,0xe8e7e1,0x626970,0x733d39];
+    colors.forEach((color, i) => {
+      const dir = i % 2 ? -1 : 1, lane = dir * 0.95, speed = [5.2,3.9,6,5.4,4.6,5.8][i];
+      const g = new THREE.Group(), shell = [], windows = [], lights = [], wheels = [];
+      const suv = i === 1 || i === 4, length = suv ? 1.94 : 1.82, roof = suv ? 0.69 : 0.61;
+      part(shell, color, 0,0.265,0, length,0.296,0.746, (x,y,z) => [x,y,z*(y>0 ? 0.96 : 1)]);
+      part(shell, 0x242a2d, length/2,0.222,0, 0.021,0.094,0.38);
+      part(shell, 0x33383a, 0,0.133,0, length*0.94,0.046,0.752);
+      const top = suv ? 0.95 : 0.74;
+      part(windows, 0x263b49, -0.085,(roof+0.40)/2,0, top+0.42,roof-0.40,0.694,
+        (x,y,z) => y > 0 ? [x*top/(top+0.42)-0.045,y,z*0.84] : [x,y,z]);
+      part(shell, color, -0.13,roof,0, top+0.025,0.045,0.597);
+      if (!i) part(shell, 0xe9dfbc, -0.1,roof+0.056,0, 0.115,0.075,0.27);
+      for (const side of [-1,1]) {
+        part(shell, 0x151c21, -0.11,(roof+0.4)/2,side*0.32, 0.049,roof-0.4,0.024,
+          (x,y,z) => [x,y,z-side*0.055*y/(roof-0.4)]);
+        part(shell, color, 0.32,0.444,side*0.374, 0.086,0.05,0.094);
+        for (const end of [-1,1]) {
+          const wh = wheel.clone(); wh.position.set(length*0.316*end,0.14,side*0.352);
+          g.add(wh); wheels.push(wh);
+          part(lights, end > 0 ? 0xfff4dc : 0xef392a, end*length/2,0.336,side*0.233, 0.036,0.073,0.171);
+          part(lights, 0xffa02b, end*length/2,0.336,side*0.344, 0.039,0.062,0.048);
+        }
+      }
+      g.add(batch(shell,paint,true), batch(windows,glass), batch(lights,lamps));
+      g.position.set(-62 + i*16, 0.14, -7.6 + lane);
       this.scene.add(g);
-      this.cars.push({ mesh: g, dir: sp.dir, lane: sp.lane, speed: sp.speed, baseSpeed: sp.speed, phase: i * 1.7, wheels, curSpeed: sp.speed });
+      this.cars.push({ mesh:g, dir, lane, baseSpeed:speed, phase:i*1.7, wheels, curSpeed:speed });
     });
 
-    // 湘江游船：船体 + 观光舱 + 尾迹
-    [[-38, -24, 1], [-46, 28, -1], [-36, 8, 1]].forEach(([bx, bz, dir], i) => {
-      const boat = new THREE.Group();
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 3.6), new THREE.MeshStandardMaterial({ color: 0xf2f1ec, roughness: 0.5 }));
-      hull.position.y = 0.05; hull.castShadow = true;
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.16, 3.64), new THREE.MeshStandardMaterial({ color: 0x9c4a3c, roughness: 0.6 }));
-      stripe.position.y = -0.12;
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.55, 1.9), new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.55 }));
-      deck.position.y = 0.55; deck.castShadow = true;
-      const deckGlass = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.3, 1.7), glassMat);
-      deckGlass.position.y = 0.62;
-      const wake = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 4.6),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false }));
-      wake.rotation.x = -Math.PI / 2;
-      wake.position.set(0, -0.28, dir > 0 ? -3.9 : 3.9);
-      boat.add(hull, stripe, deck, deckGlass, wake);
-      boat.position.set(bx, -0.1, bz);
-      this.scene.add(boat);
-      this.boats.push({ mesh: boat, dir, speed: 1.7, phase: i * 2.1, wake });
+    // 单张共享尾流 alpha：近端碎沫，向后分叉、衰减的波峰。画布上方对应局部 -Z。
+    const foam = document.createElement('canvas'); foam.width = 128; foam.height = 256;
+    const fc = foam.getContext('2d');
+    for (let j = 0; j < 256; j++) {
+      const f = 1-j/256;
+      for (const side of [-1,1]) {
+        for (let k = 0; k < 3; k++) {
+          const edge = 12 + f*(48-k*10) + Math.sin(j*0.25+k)*1.3;
+          fc.fillStyle = `rgba(224,242,234,${(1-f)*(0.58+0.24*Math.sin(j*1.82+k))/(1+k)})`;
+          fc.fillRect(64+side*edge-1.5,j,3,1);
+        }
+        fc.fillStyle = `rgba(218,239,230,${0.38*(1-f)**3})`;
+        fc.fillRect(49+15*side+8*Math.sin(j*2.77),j,18,1);
+      }
+    }
+    const wakeTex = new THREE.CanvasTexture(foam); wakeTex.colorSpace = THREE.SRGBColorSpace;
+    const wakeGeo = new THREE.PlaneGeometry(5.2,6.4).rotateX(-Math.PI/2).translate(0,0,-3.2);
+    const ship = [], panes = [], ports = [];
+    const bow = (x,y,z) => [x*(z>0 ? 0.42 : 1)*(y<0 ? 0.9 : 1), y, z];
+    part(ship, 0x324856, 0,-0.045,0, 1.14,0.20,4.22, bow);
+    part(ship, 0xad5743, 0,0.065,0, 1.16,0.06,4.24, bow);
+    part(ship, 0xe5e3d9, 0,0.172,0, 1.17,0.17,4.26, bow);
+    part(ship, 0xb89e7d, 0,0.27,0, 1.16,0.038,4.23, bow);
+    for (let level = 0; level < 2; level++) {
+      const y = 0.29 + level*0.237, w = 0.644-level*0.131, d = 2.81-level*0.94;
+      part(ship, 0xeae7dc, 0,y+0.10,-0.26, w,0.21,d);
+      part(ship, 0xf4f0e6, 0,y+0.22,-0.26, w+0.088,0.045,d+0.13);
+      part(panes, 0x304956, 0,y+0.107,-0.26, w+0.012,0.129,d+0.02);
+      for (const side of [-1,1]) {
+        for (let j = 0; j < 9; j++) {
+          const z = -0.26 + d*(j/8-0.5);
+          part(ship, 0xd7d8d1, side*w/2,y+0.11,z, 0.035,0.192,0.033);
+          if (j%3 === level) part(ports, 0xeeb575, side*(w/2+0.01),y+0.102,z+d/16, 0.013,0.086,d*0.084);
+        }
+      }
+    }
+    for (const side of [-1,1]) {
+      part(ship, 0xd9dcd5, side*0.438,0.41,-0.72, 0.022,0.023,2.62,
+        (x,y,z) => [x-side*0.2*z/2.6,y,z]);
+      for (let j = 0; j <= 8; j++) {
+        part(ship, 0xcdd2cf, side*(0.538-j*0.025),0.348,-2.02+j*0.325, 0.018,0.122,0.02);
+      }
+    }
+    const vessel = new THREE.Group();
+    vessel.add(batch(ship,paint,true),batch(panes,glass),batch(ports,lamps));
+    [[-38,-24,1],[-46,28,-1],[-36,8,1]].forEach(([bx,bz,dir],i) => {
+      const boat = vessel.clone(), wake = new THREE.Mesh(wakeGeo,
+        new THREE.MeshBasicMaterial({ map:wakeTex, transparent:true, opacity:0.52, depthWrite:false }));
+      boat.rotation.order = 'YXZ'; boat.rotation.y = wake.rotation.y = dir > 0 ? 0 : Math.PI;
+      boat.position.set(bx,-0.4,bz); wake.position.set(bx,-0.382,bz-dir*2);
+      this.scene.add(boat,wake);
+      this.boats.push({mesh:boat,dir,speed:1.7,phase:i*2.1,wake});
     });
 
     // 云：薄而透的层云（不再是白色团块），缓慢漂移
@@ -4035,32 +4198,44 @@ export class ChangshaLowPolyWorld {
     if (this._treeShader) this._treeShader.uniforms.uTime.value = t;
     this.updateWeatherFx(dt, t);
 
-    // 车辆：速度波浪式起伏（车流感）+ 车轮转动 + 车身微震
-    this.cars.forEach(c => {
-      const target = c.baseSpeed * (0.80 + 0.30 * Math.sin(t * 0.32 + c.phase));
-      c.curSpeed += Math.max(-2.2 * dt, Math.min(2.2 * dt, target - c.curSpeed));
-      c.mesh.position.x += c.dir * c.curSpeed * dt;
-      const bx = c.mesh.position.x;
-      // 车道贴橘子洲大桥/五一大道轴线（桥中心 x=-43、z=-7.6 微斜，东端接五一大道 z≈-6.5、西端 z≈-8.7）；旧版 z=±0.95 在桥南江面上开
-      const axisZ = -7.6 + 0.048 * Math.max(-23, Math.min(23, bx + 43));
-      c.mesh.position.z = axisZ + c.lane;
-      const ramp = (a, b, v) => { const u = Math.min(1, Math.max(0, (v - a) / (b - a))); return u * u * (3 - 2 * u); };
-      const onBridge = ramp(-74, -66, bx) * (1 - ramp(-20, -12, bx)); // 只在两端引桥段升降，桥面段全程高架
-      c.mesh.position.y = 0.14 + onBridge * 0.83 + Math.sin(t * 9 + c.phase * 3) * 0.008 * (c.curSpeed / c.baseSpeed);
-      c.wheels.forEach(wh => wh.rotateY(-c.curSpeed * dt / 0.22));
-      if (c.mesh.position.x > 42) c.mesh.position.x = -74;
-      if (c.mesh.position.x < -74) c.mesh.position.x = 42;
-    });
-    // 游船：浮沉 + 横摇/纵摇 + 尾迹呼吸
-    this.boats.forEach(b => {
-      b.mesh.position.z += b.dir * b.speed * dt;
-      b.mesh.position.y = -0.1 + Math.sin(t * 0.9 + b.phase) * 0.05;
-      b.mesh.rotation.x = Math.sin(t * 0.8 + b.phase) * 0.028;
-      b.mesh.rotation.z = Math.sin(t * 0.63 + b.phase * 1.4) * 0.024;
-      if (b.wake) b.wake.material.opacity = 0.13 + 0.05 * Math.sin(t * 1.7 + b.phase);
-      if (b.mesh.position.z > 52) b.mesh.position.z = -38;
-      if (b.mesh.position.z < -38) b.mesh.position.z = 52;
-    });
+    // 沿原 116 单位循环道路，先求同向前车净距，再统一积分，避免首尾穿车。
+    for (const c of this.cars) {
+      let gap = 116;
+      for (const other of this.cars) {
+        if (other !== c && other.dir === c.dir) {
+          gap = Math.min(gap, (116 + c.dir*(other.mesh.position.x-c.mesh.position.x)) % 116);
+        }
+      }
+      const cruise = c.baseSpeed*(0.87 + 0.16*Math.sin(t*0.32+c.phase));
+      const target = Math.min(cruise, Math.max(0,(gap-3.1)*0.89));
+      c.curSpeed += THREE.MathUtils.clamp(target-c.curSpeed,-dt*3.6,dt*1.8);
+      c.step = Math.min(c.curSpeed*dt, Math.max(0,gap-2.5));
+    }
+    for (const c of this.cars) {
+      const x = (c.mesh.position.x + 74 + c.dir*c.step + 116) % 116 - 74;
+      const {smoothstep, clamp} = THREE.MathUtils;
+      const grade = smoothstep(x,-74,-66) * (1-smoothstep(x,-20,-12));
+      const axisZ = -7.6 + 0.048*clamp(x+43,-23,23);
+      c.mesh.position.set(x,0.14+grade*0.83,axisZ+c.lane);
+      const yaw = 0.048*(smoothstep(x,-67,-65)-smoothstep(x,-21,-19));
+      const pitch = 0.104*(smoothstep(x,-74,-73)-smoothstep(x,-67,-66)-smoothstep(x,-20,-19)+smoothstep(x,-13,-12));
+      const bank = 0.009*(Math.max(0,1-Math.abs(x+66))-Math.max(0,1-Math.abs(x+20)));
+      c.mesh.rotation.set(bank*c.dir, (c.dir < 0 ? Math.PI : 0)-yaw, pitch*c.dir, 'YZX');
+      for (const wh of c.wheels) wh.rotation.z -= c.step/0.14;
+    }
+    for (const b of this.boats) {
+      const p = b.mesh.position;
+      p.z += b.dir*b.speed*dt;
+      if (p.z > 52) p.z = -38;
+      if (p.z < -38) p.z = 52;
+      p.y = -0.4 + Math.sin(t*0.9+b.phase)*0.016;
+      b.mesh.rotation.x = Math.sin(t*0.8+b.phase)*0.009;
+      b.mesh.rotation.z = Math.sin(t*0.63+b.phase*1.4)*0.018;
+      b.wake.position.z = p.z-b.dir*2;
+      const wave = Math.sin(t*1.7+b.phase);
+      b.wake.scale.set(1+0.075*wave,1,1+0.046*Math.cos(t*1.1+b.phase));
+      b.wake.material.opacity = (this._lightMode === 'twilight' ? 0.19 : 0.48) + 0.04*wave;
+    }
     this._updateAirship(dt, t);
     this.clouds.forEach((cl, i) => {
       cl.position.x += dt * (0.45 + i * 0.07);
