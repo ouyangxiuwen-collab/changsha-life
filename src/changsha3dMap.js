@@ -133,7 +133,7 @@ export class ChangshaLowPolyWorld {
     this.playerHouse = null;
     this.playerTower = null;
     this.playerSim = null;
-    this.playerTarget = new THREE.Vector3(1, 0.15, 19);
+    this.playerTarget = new THREE.Vector3(0.15, 0.15, 19);
     this.citizens = [];
     this.remotePlayers = new Map(); // playerId -> { mesh, target: Vector3, el, data, _vis }
 
@@ -977,8 +977,8 @@ export class ChangshaLowPolyWorld {
           }
 
           // 老街坡屋顶 + 屋檐（轮廓接近矩形才加，防悬出穿模）
-          if (tier === 'old' && minDim >= 0.45 && polyArea / Math.max(0.01, bw * bd) > 0.5) {
-            pushBox(mechBucket, cx, y1 - 0.04, cz, bw * 0.96, 0.07, bd * 0.96, [0.07 * tint[0], 0.052 * tint[1], 0.042 * tint[2]]);
+          if (tier === 'old' && minDim >= 0.45 && polyArea / Math.max(0.01, bw * bd) > 0.62) {
+            pushBox(mechBucket, cx, y1 - 0.04, cz, bw * 0.88, 0.07, bd * 0.88, [0.07 * tint[0], 0.052 * tint[1], 0.042 * tint[2]]);
             pushPitchedRoof(cx, cz, bw, bd, y1 + 0.02, tint);
           }
 
@@ -986,8 +986,8 @@ export class ChangshaLowPolyWorld {
           if (tier !== 'old' && safeH >= 2.8 && minDim >= 0.85) {
             const mw = Math.min(bw * 0.34, 1.05), md = Math.min(bd * 0.34, 1.05);
             const mh = safeH >= 7.0 ? 0.46 : 0.26;
-            const ox = (hash1 - 0.5) * Math.max(0, bw - mw) * 0.7;
-            const oz = (hash2 - 0.5) * Math.max(0, bd - md) * 0.7;
+            const ox = (hash1 - 0.5) * Math.max(0, bw - mw) * 0.45;
+            const oz = (hash2 - 0.5) * Math.max(0, bd - md) * 0.45;
             const mechCol = [0.62 + hash2 * 0.16, 0.63 + hash2 * 0.16, 0.64 + hash2 * 0.15];
             pushBox(mechBucket, cx + ox, y1, cz + oz, mw, mh, md, mechCol);
             if (safeH < 7 && mw > 0.45 && ventBudget >= 3) {
@@ -1013,8 +1013,8 @@ export class ChangshaLowPolyWorld {
               const hA = Math.abs(Math.sin(cx * (91 + k * 37) + cz * (57 + k * 71)) * 12543.2) % 1;
               const hB = Math.abs(Math.cos(cx * (43 + k * 53) + cz * (97 + k * 29)) * 24634.6) % 1;
               pushBox(mechBucket,
-                cx + (hA - 0.5) * Math.max(0.2, bw * 0.62), y1,
-                cz + (hB - 0.5) * Math.max(0.2, bd * 0.62),
+                cx + (hA - 0.5) * Math.max(0.2, bw * 0.48), y1,
+                cz + (hB - 0.5) * Math.max(0.2, bd * 0.48),
                 0.28, 0.15, 0.28, [0.70, 0.71, 0.72]);
             }
           }
@@ -1103,10 +1103,44 @@ export class ChangshaLowPolyWorld {
           ctx.lineTo(last[0], last[1]);
         };
 
+        // 地表梳理（20261219e）：OSM 双向分幅道路有两条中心线，旧版每条都按整条路宽描边，
+        // 蔡锷路/黄兴中路/解放西因此宽出 2 倍多。把这三条走廊的双线向走廊中轴收拢并收窄单线，
+        // 总宽回到真实量级（黄兴中路≈26m、解放西≈28m、蔡锷路≈18m）；五一大道双线间距小、总宽达标，不动。
+        const normRoads = (osm.roads || []).map(r => {
+          if (!r.p || r.p.length < 2) return r;
+          const xs = r.p.map(q => q[0]), zs = r.p.map(q => q[1]);
+          const mx = xs.reduce((a, b) => a + b, 0) / xs.length, mz = zs.reduce((a, b) => a + b, 0) / zs.length;
+          const dx = Math.max(...xs) - Math.min(...xs), dz = Math.max(...zs) - Math.min(...zs);
+          if (r.c === 'secondary' && dz > dx * 2 && mx > -1.6 && mx < 0.9 && mz > -28 && mz < 11) {
+            return { ...r, w: r.w * 0.48, p: r.p.map(([x, z]) => [-0.3 + (x + 0.3) * 0.4, z]) }; // 黄兴中路
+          }
+          if (r.c === 'secondary' && dx > dz * 2 && mz > 7.6 && mz < 13.6 && mx > -32 && mx < 26) {
+            return { ...r, w: r.w * 0.5, p: r.p.map(([x, z]) => [x, 10.65 + (z - 10.65) * 0.35]) }; // 解放西
+          }
+          if ((r.c === 'residential' || r.c === 'tertiary') && dz > dx * 1.6 && mx > 26.6 && mx < 29.4) {
+            return { ...r, w: r.w * 0.75, p: r.p.map(([x, z]) => [28.0 + (x - 28.0) * 0.4, z]) }; // 蔡锷路
+          }
+          return r;
+        });
+        // 地面分区（道路之下）：核心商圈石板广场 / 老街暖石板 / 临江绿带，先分区再画路，消除整片同色地表
+        const zonePoly = (pts, fill) => {
+          ctx.beginPath();
+          pts.forEach(([wx, wz], i) => { const [px, py] = toPx(wx, wz); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+          ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+        };
+        zonePoly([[-20, -13], [20, -13], [20, 16], [-20, 16]], 'rgba(196,188,170,0.26)');   // 五一核心商圈广场石板
+        zonePoly([[-20, 16], [8, 16], [8, 48], [-20, 48]], 'rgba(188,172,148,0.24)');        // 黄兴南/坡子老街暖石板
+        zonePoly([[-20, -13], [-12, -13], [-12, 16], [-20, 16]], 'rgba(178,158,130,0.30)');  // 太平街老街石板
+        { // 湘江风光带绿带（沿弯曲岸线内侧，与 3D 缎带同界，岸线地表分界读得清）
+          ctx.beginPath();
+          for (let z = -66; z <= 88; z += 3) { const [px, py] = toPx(shoreX(z) + 0.1, z); if (z === -66) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+          for (let z = 88; z >= -66; z -= 3) { const [px, py] = toPx(shoreX(z) + 2.1, z); ctx.lineTo(px, py); }
+          ctx.closePath(); ctx.fillStyle = 'rgba(74,104,66,0.85)'; ctx.fill();
+        }
         const strokeRoads = (filterFn, widthScale, color, dash = null) => {
           ctx.strokeStyle = color;
           ctx.setLineDash(dash || []);
-          for (const r of (osm.roads || [])) {
+          for (const r of normRoads) {
             if (!r.p || r.p.length < 2 || !filterFn(r)) continue;
             let totalLen = 0;
             for (let i = 1; i < r.p.length; i++) totalLen += Math.hypot(r.p[i][0] - r.p[i - 1][0], r.p[i][1] - r.p[i - 1][1]);
@@ -1153,7 +1187,7 @@ export class ChangshaLowPolyWorld {
         strokeRoads(isPrimary, 0.72, 'rgba(218,210,196,0.12)');
         strokeRoads(isPrimary, 0.46, 'rgba(37,39,41,0.18)');
         // 只在足够长的直路段内部加补丁和井盖，避开端点及中心线。
-        for (const r of osm.roads || []) {
+        for (const r of normRoads) {
           if (!isMain(r) || !r.p) continue;
           for (let j = 1; j < r.p.length; j++) {
             const [x,z] = r.p[j-1], dx = r.p[j][0]-x, dz = r.p[j][1]-z;
@@ -1173,6 +1207,39 @@ export class ChangshaLowPolyWorld {
         strokeRoads(isPrimary, 0.036, 'rgba(238,192,106,0.45)', units(2.4, 2.7));
         ctx.lineCap = 'round';
 
+        // 3b2. 建筑基底：轮廓内填基底色压住画到楼下的道路（路穿楼基底是地表穿模主因），基底略暖于地面
+        for (const pts of aoPolys) {
+          ctx.beginPath();
+          pts.forEach(([wx, wz], idx) => { const [px, py] = toPx(wx, wz); if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+          ctx.closePath(); ctx.fillStyle = '#98938a'; ctx.fill();
+        }
+        // 3b3. 黄兴南路步行街南段补路面：OSM 无步行街面，旧版南段是裸地面。按建筑间隙实测街心 x≈0.15→-0.1、
+        // 宽约 0.96 单位（24m）铺石板面 + 中轴嵌线 + 横缝，z 10.8（解放西口）至 45.5。
+        {
+          const hxAxis = [[0.18, 10.8], [0.15, 20], [0.05, 30], [-0.08, 40], [-0.12, 45.5]];
+          const hxHalf = 0.48;
+          ctx.beginPath();
+          hxAxis.forEach(([x, z], i) => { const [px, py] = toPx(x - hxHalf, z); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+          [...hxAxis].reverse().forEach(([x, z]) => { const [px, py] = toPx(x + hxHalf, z); ctx.lineTo(px, py); });
+          ctx.closePath(); ctx.fillStyle = surface('#b3aa99', true); ctx.fill();
+          ctx.strokeStyle = 'rgba(122,110,92,0.8)'; ctx.lineWidth = Math.max(1, 0.05 * pxPerUnit);
+          for (const off of [-hxHalf, 0, hxHalf]) {
+            ctx.beginPath();
+            hxAxis.forEach(([x, z], i) => { const [px, py] = toPx(x + off, z); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+            ctx.stroke();
+          }
+          ctx.strokeStyle = 'rgba(122,110,92,0.45)'; ctx.lineWidth = Math.max(0.7, 0.03 * pxPerUnit);
+          for (let z = 13; z <= 44; z += 2.2) {
+            const cx = 0.18 - (z - 10.8) * 0.0086;
+            const [ax, ay] = toPx(cx - hxHalf, z), [bx, by] = toPx(cx + hxHalf, z);
+            ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+          }
+          // 黄兴铜像广场圆盘铺装（与 3D 圆台同心 x0.15,z12.45）
+          const [pcx, pcy] = toPx(0.15, 12.45);
+          ctx.beginPath(); ctx.arc(pcx, pcy, 1.55 * pxPerUnit, 0, 7);
+          ctx.fillStyle = 'rgba(204,196,178,0.9)'; ctx.fill();
+          ctx.strokeStyle = 'rgba(140,128,106,0.9)'; ctx.lineWidth = Math.max(1, 0.06 * pxPerUnit); ctx.stroke();
+        }
         // 3c. 建筑落地接触遮蔽：沿每栋轮廓烘焙柔和暗晕（环境遮蔽感，建筑不再像贴纸浮在地面）
         ctx.lineJoin = 'round';
         for (const [lw, alpha] of [[7, 0.13], [2.6, 0.17]]) {
@@ -1207,6 +1274,10 @@ export class ChangshaLowPolyWorld {
           const [rx0, ry0] = toPx(-68, -90), [rx1, ry1] = toPx(-40, -13);
           ctx.globalCompositeOperation = 'destination-out';
           ctx.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+          // 桥下灰带擦除（20261219e）：桥面已收窄至真实约20m量级，OSM 双中心线在水面/洲上
+          // 画出的宽灰带必须擦掉，只留桥体本身；擦除范围限水面与洲体段，东岸引道与湘江中路保留。
+          const [bx0, by0] = toPx(-66, -11.2), [bx1, by1] = toPx(-30, -4.2);
+          ctx.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
           ctx.globalCompositeOperation = 'source-over';
         }
         const roadTex = new THREE.CanvasTexture(rc);
@@ -1588,10 +1659,18 @@ export class ChangshaLowPolyWorld {
     ribbon(0.1, 1.9, 0.135, 0.135, new THREE.MeshStandardMaterial({ color: 0x4d5f4a, roughness: 0.95, side: THREE.DoubleSide }));
     this.shoreLampMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
     ribbon(-0.12, 0.06, 0.16, 0.16, this.shoreLampMat);
+    ribbon(-1.72, -1.5, -0.37, -0.4, new THREE.MeshBasicMaterial({ color: 0xd8e2d8, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false })); // 水线泡沫边
 
     // 西岸：河西岳麓山陆地
-    const westLand = new THREE.Mesh(new THREE.BoxGeometry(56, 1.2, 170), new THREE.MeshStandardMaterial({ color: 0x5d7050, roughness: 0.96 }));
-    westLand.position.set(-96, -0.5, 10); // 东缘 x=-68，与橘子洲西缘留西汊水道 westLand.receiveShadow = true;
+    const westShape = new THREE.Shape(); // 西岸东缘弯曲（旧版直边盒体），与橘子洲西缘留西汊水道
+    const westEdgeX = z => -68 + Math.sin(z * 0.045) * 1.6 + Math.sin(z * 0.013 + 1.2) * 1.1;
+    westShape.moveTo(westEdgeX(-75), 75);
+    for (let z = -70; z <= 95; z += 5) westShape.lineTo(westEdgeX(z), -z);
+    westShape.lineTo(-124, -95); westShape.lineTo(-124, 75); westShape.closePath();
+    const westGeo = new THREE.ExtrudeGeometry(westShape, { depth: 1.2, bevelEnabled: false });
+    westGeo.rotateX(-Math.PI / 2);
+    const westLand = new THREE.Mesh(westGeo, new THREE.MeshStandardMaterial({ color: 0x5d7050, roughness: 0.96 }));
+    westLand.position.y = -1.1; westLand.receiveShadow = true;
     this.scene.add(westLand);
 
     // 岳麓山主峰与红枫林（淡雅建筑模型橄榄绿山体）
@@ -1765,16 +1844,16 @@ export class ChangshaLowPolyWorld {
     const g = new THREE.Group();
     const bridgeMat = new THREE.MeshStandardMaterial({ color: 0x9aa2ab, roughness: 0.85 });
     const railMat = new THREE.MeshStandardMaterial({ color: 0xebeae6, roughness: 0.6 });
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(46, 0.3, 3.8), bridgeMat);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(46, 0.3, 0.92), bridgeMat); // 桥宽真实20m量级（旧3.8单位=95m）
     deck.position.set(0, -0.15, 0); deck.receiveShadow = true; deck.castShadow = true;
     g.add(deck);
-    [-1.84, 1.84].forEach(z => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(46, 0.45, 0.14), railMat);
+    [-0.42, 0.42].forEach(z => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(46, 0.45, 0.08), railMat);
       rail.position.set(0, 0.3, z);
       g.add(rail);
     });
     for (let x = -21; x <= 21; x += 3.5) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.62, 2.6, 3.1),
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.62, 2.6, 0.78),
         new THREE.MeshStandardMaterial({ color: 0xd4d6d9 }));
       pier.position.set(x, -1.6, 0);
       g.add(pier);
@@ -1797,12 +1876,12 @@ export class ChangshaLowPolyWorld {
     const rampSideMat = new THREE.MeshStandardMaterial({ color: 0x8b9299, roughness: 0.85 });
     [[-70, -8.9, 0.104], [-16, -6.3, -0.104]].forEach(([rx, rz, pitch]) => {
       const rampGroup = new THREE.Group();
-      const rampMesh = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.28, 3.8),
+      const rampMesh = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.28, 0.92),
         [rampSideMat, rampSideMat, rampTopMat, rampSideMat, rampSideMat, rampSideMat]);
       rampMesh.castShadow = true; rampMesh.receiveShadow = true;
       rampGroup.add(rampMesh);
-      [-1.84, 1.84].forEach(z => { // 护栏与桥面同高同色，衔接不断档
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.45, 0.14), railMat);
+      [-0.42, 0.42].forEach(z => { // 护栏与桥面同高同色，衔接不断档
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.45, 0.08), railMat);
         rail.position.set(0, 0.36, z); rail.castShadow = true;
         rampGroup.add(rail);
         for (let x = -4; x <= 4; x += 1.6) {
@@ -1822,7 +1901,7 @@ export class ChangshaLowPolyWorld {
       if (!res.ok) return;
       this.gltfLoader.load(url, (gltf) => {
         const model = gltf.scene;
-        model.position.set(-43, 0.92, -7.6); model.rotation.y = -0.048;
+        model.position.set(-43, 0.92, -7.6); model.rotation.y = -0.048; model.scale.z = 0.24; // GLB桥宽3.8单位→0.91单位≈23m含栏杆
         model.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true;
           const mats = Array.isArray(c.material) ? c.material : [c.material];
           mats.forEach(m => { if (m && 'envMapIntensity' in m) { m.envMapIntensity = 1.0; m.needsUpdate = true; } });
@@ -2126,7 +2205,7 @@ export class ChangshaLowPolyWorld {
 
     // 步行街屏带：3 块街边 LED 立牌（2026-12-18 广告改版砍半，带立柱落地，不悬空不穿楼；旧版 10 块悬空斜插、后改 6 块仍抢戏）
     const bandFrame = new THREE.MeshStandardMaterial({ color: 0x2b333c, metalness: 0.5, roughness: 0.4 });
-    [[-0.55, 16.2, Math.PI / 2], [3.9, 27.5, -Math.PI / 2], [-0.55, 37.0, Math.PI / 2]].forEach(([x, z, ry]) => {
+    [[-0.32, 16.2, Math.PI / 2], [0.62, 27.5, -Math.PI / 2], [-0.32, 37.0, Math.PI / 2]].forEach(([x, z, ry]) => {
       const grp = new THREE.Group();
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.15, 8), bandFrame);
       pole.position.y = 0.58; pole.castShadow = true;
@@ -3106,7 +3185,7 @@ export class ChangshaLowPolyWorld {
                      ['#14425e', '#dff2ff'], ['#3a2a1a', '#ffe9c4'], ['#7a3a12', '#ffe9c4'], ['#20504a', '#e2fff4']];
     // 街道轴线：黄兴路/太平街为南北向，五一大道/坡子街为东西向
     const streets = [
-      { axis: 'v', at: 1.2, from: -4, to: 42, dist: 3.4 },    // 黄兴路步行街
+      { axis: 'v', at: 0.15, from: -4, to: 42, dist: 1.7 },   // 黄兴路步行街（街心实测x≈0.15，旧轴1.2偏东约26m）
       { axis: 'h', at: -6.5, from: -24, to: 28, dist: 3.6 },  // 五一大道
       { axis: 'v', at: -16.2, from: -2, to: 16, dist: 2.6 },  // 太平街
       { axis: 'h', at: 27.0, from: -20, to: -7, dist: 2.6 }   // 坡子街
@@ -3202,7 +3281,7 @@ export class ChangshaLowPolyWorld {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x3a4046, roughness: 0.6, metalness: 0.5 });
     const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe6b8 });
     const lamps = [];
-    for (let z = -24; z <= 28; z += 4.4) { lamps.push([-0.75, z]); lamps.push([3.15, z + 2.2]); }
+    for (let z = -24; z <= 28; z += 4.4) { const south = z > 10; lamps.push([south ? -0.18 : -1.35, z]); lamps.push([south ? 0.48 : 0.95, z + 2.2]); } // 步行街段灯贴街缘，北段贴车行道边
     for (let x = -22; x <= 26; x += 4.8) { lamps.push([x, -9.3]); lamps.push([x + 2.4, -3.7]); }
     const poleMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.05, 1.7, 6), poleMat, lamps.length);
     const headMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 10, 8), lampMat, lamps.length);
@@ -3348,8 +3427,8 @@ export class ChangshaLowPolyWorld {
     bikeRow(-16.5, -9.8, 0, 8, bikeCols[0]); bikeRow(13.5, -9.8, 0, 7, bikeCols[1]);
     bikeRow(-11, -3.2, 0, 7, bikeCols[2]); bikeRow(22.5, -3.2, 0, 6, bikeCols[0], true);
     // 黄兴步行街两侧边缘（不堵街心）
-    bikeRow(-0.55, 7, Math.PI / 2, 7, bikeCols[1]); bikeRow(2.95, 12, Math.PI / 2, 6, bikeCols[0]);
-    bikeRow(-0.55, 24, Math.PI / 2, 6, bikeCols[3], true); bikeRow(2.95, 33, Math.PI / 2, 7, bikeCols[2]);
+    bikeRow(-0.18, 7, Math.PI / 2, 7, bikeCols[1]); bikeRow(0.5, 12, Math.PI / 2, 6, bikeCols[0]);
+    bikeRow(-0.18, 24, Math.PI / 2, 6, bikeCols[3], true); bikeRow(0.5, 33, Math.PI / 2, 7, bikeCols[2]);
     // 太平街 / 坡子街口
     bikeRow(-14.45, 3.5, Math.PI / 2, 6, bikeCols[0]); bikeRow(-17.95, 11, Math.PI / 2, 6, bikeCols[1]);
     bikeRow(-11.5, 25.15, 0, 7, bikeCols[2]); bikeRow(-17.5, 28.85, 0, 6, bikeCols[3], true);
@@ -3380,7 +3459,7 @@ export class ChangshaLowPolyWorld {
     // 太平街两侧交错
     for (let i = 0; i < 6; i++) stall(i % 2 ? -14.5 : -17.9, 0.5 + i * 2.5, i % 2 ? -Math.PI / 2 : Math.PI / 2, i + 1);
     // 黄兴步行街边缘少量（避开屏带点击区与街心）
-    stall(-0.5, 18.5, Math.PI / 2, 2); stall(2.9, 27.5, -Math.PI / 2, 0); stall(-0.5, 37, Math.PI / 2, 3);
+    stall(-0.15, 18.5, Math.PI / 2, 2); stall(0.48, 27.5, -Math.PI / 2, 0); stall(-0.15, 37, Math.PI / 2, 3);
 
     // ---- 行道树 + 树池：补齐五一/黄兴/坡子街（与路灯错位）----
     const streetTree = (x, z) => {
@@ -3402,7 +3481,7 @@ export class ChangshaLowPolyWorld {
       stats.trees++;
     };
     for (let x = -21.6; x <= 25; x += 4.15 + rnd()*1.3) { streetTree(x, -9.55); streetTree(x + 2.4, -3.45); }
-    for (let z = -21.8; z <= 40; z += 4.4) { if (z > -11 && z < -2) continue; streetTree(-0.9, z); streetTree(3.3, z + 2.2); }
+    for (let z = -21.8; z <= 40; z += 4.4) { if (z > -11 && z < -2) continue; const south = z > 10; streetTree(south ? -0.2 : -1.45, z); streetTree(south ? 0.52 : 1.05, z + 2.2); }
     for (let x = -19.5; x <= -8; x += 3.6) { streetTree(x, 24.9); streetTree(x + 1.8, 29.1); }
 
     // ---- 补斑马线：太平街×五一、太平街×坡子街路口（既有五一×黄兴不重复）----
@@ -3549,8 +3628,8 @@ export class ChangshaLowPolyWorld {
     };
     let i = 0;
     for (let z = 13; z <= 40; z += 2.7) { // 黄兴南路步行街两侧（贴街边低位，不再悬在屋顶上方）
-      addSign(-0.35, 1.55 + (i % 3) * 0.22, z, Math.PI / 2, i++);
-      addSign(2.9, 1.7 + (i % 2) * 0.25, z + 1.3, Math.PI / 2, i++);
+      addSign(-0.28, 1.55 + (i % 3) * 0.22, z, Math.PI / 2, i++);
+      addSign(0.6, 1.7 + (i % 2) * 0.25, z + 1.3, Math.PI / 2, i++);
     }
     for (let x = -13; x <= 0; x += 2.9) { // 解放西酒吧街
       addSign(x, 1.6 + (i % 3) * 0.2, 15.2, 0, i++);
@@ -3615,15 +3694,15 @@ export class ChangshaLowPolyWorld {
   // 橘子洲大桥夜灯：双侧灯带 + 桥头灯柱
   buildBridgeLights() {
     this.bridgeLampMat = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0 });
-    [-1.95, 1.95].forEach(z => {
+    [-0.42, 0.42].forEach(dz => { // 灯带贴收窄后桥缘（旧版 z=±1.95 悬在桥南水面，未对桥轴）
       const strip = new THREE.Mesh(new THREE.BoxGeometry(46, 0.07, 0.07), this.bridgeLampMat);
-      strip.position.set(-43, 1.48, z);
+      strip.position.set(-43, 1.48, -7.6 + dz); strip.rotation.y = -0.048;
       this.scene.add(strip);
     });
     for (let x = -64; x <= -22; x += 4.6) {
-      [-1.95, 1.95].forEach(z => {
+      [-0.42, 0.42].forEach(dz => {
         const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), this.bridgeLampMat);
-        bulb.position.set(x, 2.12, z);
+        bulb.position.set(x, 2.12, -7.6 + dz + 0.048 * (x + 43));
         this.scene.add(bulb);
       });
     }
@@ -3667,7 +3746,7 @@ export class ChangshaLowPolyWorld {
     const wheel = batch(tire, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74 }));
     const colors = [0xc89b40,0xbfc4c6,0x21272d,0xe8e7e1,0x626970,0x733d39];
     colors.forEach((color, i) => {
-      const dir = i % 2 ? -1 : 1, lane = dir * 0.95, speed = [5.2,3.9,6,5.4,4.6,5.8][i];
+      const dir = i % 2 ? -1 : 1, lane = dir * 0.24, speed = [5.2,3.9,6,5.4,4.6,5.8][i];
       const g = new THREE.Group(), shell = [], windows = [], lights = [], wheels = [];
       const suv = i === 1 || i === 4, length = suv ? 1.94 : 1.82, roof = suv ? 0.69 : 0.61;
       part(shell, color, 0,0.265,0, length,0.296,0.746, (x,y,z) => [x,y,z*(y>0 ? 0.96 : 1)]);
@@ -3816,7 +3895,7 @@ export class ChangshaLowPolyWorld {
     this._makeSim = makeSim;
 
     this.playerSim = makeSim(0x2e8f57, true); this.playerSim.scale.setScalar(0.62);
-    this.playerSim.position.set(1.1, 0.15, 16);
+    this.playerSim.position.set(0.15, 0.15, 16);
     this.scene.add(this.playerSim);
     this._playerVel = new THREE.Vector3();
     this._playerHeading = Math.PI;
@@ -3826,7 +3905,7 @@ export class ChangshaLowPolyWorld {
     const skins = [0xe8c39a, 0xb87956, 0xf0cda6, 0xd4a87c, 0x99613f, 0xdbb088];
     citizenShirts.forEach((c, i) => {
       const m = makeCitizen(c, i, skins[i]); m.scale.setScalar(0.62);
-      const bx = 0.2 + (i % 3) * 0.9, bz = 14 + i * 4.2; // 市民只在黄兴步行街走动，不穿楼
+      const bx = -0.1 + (i % 3) * 0.25, bz = 14 + i * 4.2; // 市民只在黄兴步行街走动，不穿楼
       m.position.set(bx, 0.15, bz);
       this.scene.add(m);
       this.citizens.push({
@@ -4336,7 +4415,7 @@ export class ChangshaLowPolyWorld {
         c.vel.multiplyScalar(Math.max(0, 1 - dt * 6));
         if (c.pause <= 0) {
           const a = Math.random() * Math.PI * 2, rad = 2.5 + Math.random() * 5.5;
-          c.wp.set(Math.max(-0.3, Math.min(2.8, c.baseX + Math.cos(a) * rad * 0.35)), 0.15, Math.max(11.5, Math.min(39, c.baseZ + Math.sin(a) * rad)));
+          c.wp.set(Math.max(-0.25, Math.min(0.55, c.baseX + Math.cos(a) * rad * 0.12)), 0.15, Math.max(11.5, Math.min(39, c.baseZ + Math.sin(a) * rad)));
         }
       } else {
         const dx = c.wp.x - pos.x, dz = c.wp.z - pos.z;
