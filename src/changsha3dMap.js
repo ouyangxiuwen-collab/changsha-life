@@ -473,7 +473,7 @@ export class ChangshaLowPolyWorld {
   loadCustomGlbModels() {
     this.loadBridgeGlb();
     const slots = [
-      { id: 'ifs', file: 'ifs.glb', targetHeight: 32.0 },
+      { id: 'ifs', file: 'ifs.glb', targetHeight: 452 / 12.5 }, // 竖向统一12.5m/单位：IFS T1 452m=36.16u
       { id: 'wuyi', file: 'huangxing.glb', targetHeight: 2.8 },
       { id: 'taiping', file: 'taiping.glb', targetHeight: 3.0 },
       { id: 'xihu', file: 'dufu.glb', targetHeight: 4.8 },
@@ -856,9 +856,23 @@ export class ChangshaLowPolyWorld {
             (cx > -13 && cx < -5 && cz > -46 && cz < -33) ||        // 潮宗街
             (cx > -3.5 && cx < 6 && cz > 11 && cz < 44 && b.h <= 2.6 && polyArea < 5); // 黄兴步行街小商铺
           const largeVolume = polyArea > 7 || bw * bd > 12;
+          // 天际线样板（2026-12-19）：竖向统一 12.5m/单位（水平25m/单位的2倍夸张，全城同一把尺）。
+          // OSM 的 b.h 本就约按此尺烘焙；旧版分档封顶+safeH砍高把真塔楼压平、把裙楼抬高，现全部拆除。
+          const VERTICAL_M_PER_UNIT = 12.5;
+          const TOWER_WHITELIST = [ // 已核实米制高度（质心±半径匹配，防同名误伤）
+            { x: -24.7, z: 21.4, r: 1.6, meters: 278, label: '华远华中心T1/君悦' },
+            { x: -26.8, z: 16.8, r: 1.2, meters: 224, label: '华远华中心R1' },
+            { x: -24.3, z: 15.2, r: 1.4, meters: 197, label: '华远华中心R4' },
+            { x: -26.1, z: 18.8, r: 1.2, meters: 192, label: '华远华中心R3' },
+            { x: -26.0, z: 10.0, r: 1.2, meters: 198, label: '华远华中心A座' },
+            { x: -27.2, z: 11.8, r: 1.2, meters: 185, label: '华远华中心B座' },
+          ];
+          const towerHit = TOWER_WHITELIST.find(t => Math.hypot(cx - t.x, cz - t.z) < t.r);
+          const isPodium = /百货|商场|海信广场|购物中心|mall/i.test(bName) || (largeVolume && b.h < 5.0);
+          const slenderTower = b.h >= 6.5 || (b.h >= 5.1 && polyArea <= 7 && minDim <= 2.2 && /大厦|酒店|银行|中心|广场|^[TR]\d/.test(bName));
           let tier;
           if (inOldStreet && b.h <= 4.5 && polyArea < 9) tier = 'old';
-          else if (b.h >= 6.5 || (largeVolume && b.h >= 4.5) || (/大厦|酒店|银行|广场|中心/.test(bName) && b.h >= 4)) tier = 'glass';
+          else if (!isPodium && (towerHit || slenderTower)) tier = 'glass'; // glass只认真塔楼，大体量裙楼不再抬成玻璃塔
           else if (b.h >= 3.2 || largeVolume || /商场|百货|医院|学校|办公|政府|公司/.test(bName)) tier = 'office';
           else if (inOldStreet) tier = 'old';
           else tier = 'residential';
@@ -869,13 +883,11 @@ export class ChangshaLowPolyWorld {
             : (hash1 < 0.65 ? 4 : 2);
           const wb = wallBuckets[s], rb = roofBuckets[s];
 
-          // 分档高度规则：玻璃塔保高、办公封顶、老街压低、住宅限高（不改平面坐标）
-          let targetH = b.h;
-          if (tier === 'glass') targetH = Math.max(b.h, Math.min(10.5, 4.6 + Math.sqrt(polyArea) * 0.6));
-          else if (tier === 'office') targetH = Math.max(2.4, Math.min(7.0, b.h));
-          else if (tier === 'old') targetH = Math.max(1.05, Math.min(2.25, b.h * 0.62));
-          else targetH = Math.max(1.5, Math.min(5.4, b.h));
-          const safeH = Math.min(targetH, Math.max(1.15, minDim * 4.6));
+          // 高度只认统一竖向尺：白名单用真实米数，其余用OSM原高；不再封顶、不再按短边砍高。
+          // 唯一例外老街小体量保留2.25u上限（街巷尺度例外，非天际线建筑）。
+          let targetH = towerHit ? towerHit.meters / VERTICAL_M_PER_UNIT : b.h;
+          if (tier === 'old') targetH = Math.max(1.05, Math.min(2.25, b.h * 0.62));
+          const safeH = targetH;
           const y1 = y0 + safeH;
           if (y1 > 2.8) { // 楼体包围盒登记：标记/标签遮挡判定
             const ix = Math.min(0.10, bw * 0.06), iz = Math.min(0.10, bd * 0.06);
@@ -885,7 +897,7 @@ export class ChangshaLowPolyWorld {
           }
 
           // 逐栋色差：真实航拍里每栋楼的明度/冷暖都不同，打破整齐划一的渲染感
-          const tintV = 0.90 + hash1 * 0.14;
+          const tintV = (0.90 + hash1 * 0.14) * (towerHit ? 1.22 : 1); // 华远塔群提亮（20261219d），避免天际线集群偏暗偏密
           const warm = (hash2 - 0.5) * 0.05;
           const tint = [tintV + warm, tintV, tintV - warm];
           const baseH = Math.min(0.62, safeH * 0.32); // 底层裙房/门面段
@@ -1962,6 +1974,46 @@ export class ChangshaLowPolyWorld {
 
   // 3.5 仅保留有真实天际线辨识度的 1:1 比例地标（海信广场/文和友直接由真实 OSM 建筑群承载！）
   buildTouristAttractions() {
+    // 超级文和友（样板修正）：真实位置在海信广场裙楼内（OSM轮廓中心-25.8,18.1），
+    // 不是独立建筑。旧版只有打卡点、海信是普通大盒子；现于东/南立面加复古市井层叠店招、
+    // 阳台晾衣与霓虹大字，远看可辨识，夜里发光。贴图全程序化，不用原图。
+    {
+      const c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+      const x = c.getContext('2d');
+      x.fillStyle = '#6e5648'; x.fillRect(0, 0, 1024, 512);
+      for (let i = 0; i < 5200; i++) { x.fillStyle = `rgba(${40+Math.random()*70|0},${30+Math.random()*45|0},25,0.18)`; x.fillRect(Math.random()*1024, Math.random()*512, 3, 2); }
+      // 老社区阳台格栅 + 晾衣
+      for (let r = 0; r < 4; r++) for (let col = 0; col < 10; col++) {
+        const bx = 24 + col * 98, by = 118 + r * 92;
+        x.fillStyle = r % 2 ? '#4c443e' : '#584a40'; x.fillRect(bx, by, 82, 72);
+        x.fillStyle = '#2e3436'; x.fillRect(bx + 8, by + 8, 30, 42); x.fillRect(bx + 46, by + 8, 28, 42);
+        x.strokeStyle = 'rgba(220,210,190,0.55)'; x.lineWidth = 2; x.strokeRect(bx + 4, by + 52, 74, 16);
+        if ((r * 10 + col) % 3 === 0) { x.fillStyle = ['#d8d2c4','#b85c4e','#7d94a6','#c9b458'][(r+col)%4]; x.fillRect(bx + 14, by + 54, 18, 22); x.fillRect(bx + 40, by + 54, 14, 17); }
+      }
+      // 层叠手绘老店招
+      const signs = [['口味虾','#a52a22','#ffd98a'],['臭豆腐','#274156','#f3e5c0'],['糖油粑粑','#7a4a21','#ffe9b0'],['录像厅','#26324f','#9fd8e8'],['理发店','#315c4d','#f0ead2'],['照相馆','#5c3550','#f2d7e6'],['菜市场','#3d5a2a','#eef0c8'],['柠檬茶','#8a6d1f','#fff3c4']];
+      signs.forEach(([t,bg,fg],i)=>{
+        const sx = 28 + (i % 4) * 248, sy = i < 4 ? 66 : 452;
+        x.fillStyle = bg; x.fillRect(sx, sy, 218, 44);
+        x.strokeStyle = fg; x.lineWidth = 3; x.strokeRect(sx + 4, sy + 4, 210, 36);
+        x.fillStyle = fg; x.font = '900 30px "PingFang SC","Microsoft YaHei",sans-serif';
+        x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(t, sx + 109, sy + 24);
+      });
+      // 顶部霓虹大字
+      x.fillStyle = '#1d1410'; x.fillRect(0, 0, 1024, 58);
+      x.font = '900 44px "PingFang SC","Microsoft YaHei",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.shadowColor = '#ff5a3c'; x.shadowBlur = 18; x.fillStyle = '#ffd166';
+      x.fillText('超 级 文 和 友 · 长 沙', 512, 32);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      const mat = new THREE.MeshBasicMaterial({ map: tex });
+      this.ledMats.push(mat);
+      const east = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 3.0), mat);
+      east.rotation.y = Math.PI / 2; east.position.set(-20.82, 1.72, 17.7); this.scene.add(east);
+      const south = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 3.0), mat);
+      south.position.set(-25.0, 1.72, 22.46); this.scene.add(south);
+      this.districtMeshes.spot_wenheyou = east;
+    }
     // ① 长沙油脂厂 · 1936（真实尺度哑光纯白工业储油罐群 + 钢连廊 + 红砖厂房）
     const poil = gpsToWorld(REAL_GPS.spot_oilfactory.lat, REAL_GPS.spot_oilfactory.lng);
     const oil = new THREE.Group();
@@ -2102,7 +2154,7 @@ export class ChangshaLowPolyWorld {
     // 2026-12-18 广告改版：立柱牌 4→2，只留可包屏的两块；bb_wuyi 由 IFS 巨幕、bb_ifs 由步行街屏带承载，不再重复立牌
     const configs = [
       { id: 'bb_pozi', x: -27.0, z: -4.8, rot: 0.35, gold: false },
-      { id: 'bb_jiefangxi', x: -23.6, z: 23.75, rot: 0.35, gold: false }
+      { id: 'bb_jiefangxi', x: -31.0, z: 23.5, rot: 0.35, gold: false } // 20261219d 西移，不再挡文和友南立面
     ];
     const metalMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.45, roughness: 0.35 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.55, roughness: 0.3 });
