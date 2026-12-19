@@ -19,7 +19,7 @@ export const REAL_GPS = {
   ifs:         { lat: 28.1937, lng: 112.9792 }, // IFS 国金中心（五一大道南、黄兴路东）
   taiping:     { lat: 28.1941, lng: 112.9722 }, // 太平老街（五一大道南、临湘江东岸）
   jiefangxi:   { lat: 28.1917, lng: 112.9752 }, // 解放西 · 超级零食王国
-  wuyi:        { lat: 28.19278, lng: 112.9768 }, // 黄兴铜像（步行街北口、解放西路南侧 z≈12.5；原坐标落在人民西路上已修正）
+  wuyi:        { lat: 28.192791, lng: 112.976538 }, // 黄兴铜像（步行街北口中轴 x≈0.15、z≈12.45；2026-12-19 西移约26米纠偏）
   pozi:        { lat: 28.1895, lng: 112.9728 }, // 坡子街 · 火宫殿（黄兴铜像西、太平老街南）
   xihu:        { lat: 28.18676, lng: 112.96877 }, // 西湖路 · 杜甫江阁（吸附 OSM 杜甫江阁建筑中心 (-30.3, 39.2)，东岸岸线弯曲后临江落位）
   chaozong:    { lat: 28.2045, lng: 112.9742 }, // 潮宗街 · 湘雅路南（五一大道北）
@@ -238,14 +238,17 @@ export class ChangshaLowPolyWorld {
       };
       const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
         uniforms: this.skyUniforms,
-        vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+        vertexShader: 'varying vec3 vP; void main(){ vP=position-cameraPosition; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
         fragmentShader: [
           'varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 bot; uniform vec3 sunDir; uniform vec3 sunCol;',
           'void main(){ vec3 d=normalize(vP); float h=d.y;',
-          ' vec3 c=h>0.10?mix(mid,top,pow(smoothstep(0.10,0.72,h),0.8)):mix(bot,mid,smoothstep(-0.06,0.10,h));',
+          ' vec3 c=h>0.10?mix(mid,top,pow(smoothstep(0.10,0.72,h),0.8)):mix(bot,mid,smoothstep(-0.025,0.10,h));',
           ' float s=max(dot(d,normalize(sunDir)),0.0);',
-          ' c+=sunCol*(pow(s,420.0)*2.6+pow(s,24.0)*0.20+pow(s,4.0)*0.05);',
-          ' gl_FragColor=vec4(c,1.0); }'
+          ' c+=sunCol*(pow(s,850.0)*2.1+pow(s,35.0)*0.23+pow(s,5.0)*0.07);',
+          ' gl_FragColor=vec4(c,1.0);',
+          '#include <tonemapping_fragment>',
+          '#include <colorspace_fragment>',
+          '}'
         ].join('\n') });
       const sky = new THREE.Mesh(skyGeo, skyMat);
       sky.renderOrder = -10;
@@ -389,9 +392,8 @@ export class ChangshaLowPolyWorld {
       time: { value: 0 },
       exposure: { value: 1.08 },
       saturation: { value: 1.00 },
-      vignetteAmt: { value: 0.14 },
+      vignetteAmt: { value: 0.055 },
       grainAmt: { value: 0.0035 },
-      focusDist: { value: 64 },
       hazeColor: { value: new THREE.Color(0xc3d0da) },
       hazeStrength: { value: 0.30 }
     };
@@ -404,7 +406,7 @@ export class ChangshaLowPolyWorld {
         'uniform sampler2D tDiffuse; uniform sampler2D tDepth;',
         'uniform float cameraNear; uniform float cameraFar; uniform vec2 resolution;',
         'uniform float time; uniform float exposure; uniform float saturation;',
-        'uniform float vignetteAmt; uniform float grainAmt; uniform float focusDist;',
+        'uniform float vignetteAmt; uniform float grainAmt;',
         'uniform vec3 hazeColor; uniform float hazeStrength;',
         'varying vec2 vUv;',
         'float readDist(vec2 uv){ float d=texture2D(tDepth,uv).x;',
@@ -412,19 +414,8 @@ export class ChangshaLowPolyWorld {
         'float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }',
         'void main(){',
         ' float dist=readDist(vUv);',
-        // 景深：焦点外（远景/近景前景）轻微柔化，航拍移轴感，但不过度糊掉建筑
-        ' float coc=clamp((dist-focusDist-34.0)/80.0,0.0,1.0)+clamp((focusDist-30.0-dist)/34.0,0.0,1.0)*0.65;',
-        ' if(dist>250.0) coc*=0.25;',
-        ' vec2 px=coc*2.6/resolution;',
-        ' vec3 col=texture2D(tDiffuse,vUv).rgb*0.28;',
-        ' col+=texture2D(tDiffuse,vUv+px*vec2( 0.94, 0.34)).rgb*0.09;',
-        ' col+=texture2D(tDiffuse,vUv+px*vec2(-0.94, 0.34)).rgb*0.09;',
-        ' col+=texture2D(tDiffuse,vUv+px*vec2( 0.34,-0.94)).rgb*0.09;',
-        ' col+=texture2D(tDiffuse,vUv+px*vec2(-0.34,-0.94)).rgb*0.09;',
-        ' col+=texture2D(tDiffuse,vUv+px*vec2( 0.71, 0.71)).rgb*0.09;',
-        ' col+=texture2D(tDiffuse,vUv+px*vec2(-0.71, 0.71)).rgb*0.09;',
-        ' col+=texture2D(tDiffuse,vUv+px*vec2( 0.71,-0.71)).rgb*0.09;',
-        ' col+=texture2D(tDiffuse,vUv+px*vec2(-0.71,-0.71)).rgb*0.09;',
+        // 航拍大景深：保留道路和立面细节，远景仅做空气透视。
+        ' vec3 col=texture2D(tDiffuse,vUv).rgb;',
         // 空气透视：距离越远越融入天光（真实航拍的层次感）
         ' float hf=(1.0-exp(-max(dist-70.0,0.0)*0.0032))*hazeStrength;',
         ' if(dist>250.0) hf*=0.30;',
@@ -434,10 +425,10 @@ export class ChangshaLowPolyWorld {
         ' col=clamp((col*(2.51*col+0.03))/(col*(2.43*col+0.59)+0.14),0.0,1.0);',
         ' float lum=dot(col,vec3(0.2126,0.7152,0.0722));',
         ' col=mix(vec3(lum),col,saturation);',
-        ' col=mix(col,col*col*(3.0-2.0*col),0.12);',
-        ' col+=vec3(0.004,0.007,0.013)*(1.0-lum);', // 暗部轻微偏蓝（天空填充光）
+        ' col=mix(col,col*col*(3.0-2.0*col),0.06);',
+        ' col+=vec3(0.002,0.003,0.004)*(1.0-lum);', // 暗部轻微偏蓝（天空填充光）
         // 暗角 + 细腻颗粒（相机痕迹，幅度克制防闪烁）
-        ' float vig=smoothstep(1.25,0.45,length((vUv-0.5)*vec2(1.25,1.0))*1.6);',
+        ' float vig=1.0-smoothstep(0.45,1.25,length((vUv-0.5)*vec2(1.25,1.0))*1.6);',
         ' col*=mix(1.0-vignetteAmt,1.0,vig);',
         ' float g=hash(vUv*resolution+fract(time)*371.0)-0.5;',
         ' col+=g*grainAmt*(1.0-lum*0.65);',
@@ -513,6 +504,9 @@ export class ChangshaLowPolyWorld {
           model.position.x -= center.x;
           model.position.z -= center.z;
           model.position.y -= newBox.min.y - 0.21;
+          if (id === 'wuyi') model.traverse(c => { // 黄兴铜像广场底盘缩小，避免压步行街口
+            if (c.name === 'Plaza' || c.name === 'PlazaStep') { c.scale.x *= 0.68; c.scale.z *= 0.68; }
+          });
           model.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true;
             if (id === 'ifs') {
               // 保留 GLB 原始材质色（旧版统一刷成 >1 暖白，裙楼过曝、双塔与雾天融成一片看不见）
@@ -587,11 +581,18 @@ export class ChangshaLowPolyWorld {
               const r = rnd();
               const px = st.winPadX ?? 5, py = st.winPadY ?? 7;
               const ww = 32 - px * 2, wh = 32 - py - 7;
-              ctx.fillStyle = r < 0.10 ? st.winBright : r < 0.55 ? st.winMid : st.winDark;
+              ctx.fillStyle = r < 0.045 ? st.winBright : r < 0.64 ? st.winMid : st.winDark;
               ctx.fillRect(x + px, y + py, ww, wh);
               ctx.fillStyle = 'rgba(255,255,255,0.20)'; ctx.fillRect(x + px, y + py, ww, 3);
               ctx.fillStyle = 'rgba(10,16,22,0.18)'; ctx.fillRect(x + px, y + py + wh - 3, ww, 3);
               ctx.fillStyle = 'rgba(10,16,22,0.22)'; ctx.fillRect(x + 15, y + py, 2, wh);
+              // 窗下积尘和沿窗角的雨痕；避开玻璃幕墙。
+              if (st.ac && r < 0.46) {
+                ctx.fillStyle = 'rgba(49,44,36,0.15)';
+                ctx.fillRect(x + px - 1, y + 25, ww + 2, 2);
+                ctx.fillStyle = 'rgba(61,51,39,0.11)';
+                ctx.fillRect(x + (r < 0.23 ? px : px + ww - 2), y + 27, 2, 2 + r * 6);
+              }
               if (st.balcony) { // 住宅阳台栏板
                 ctx.fillStyle = 'rgba(70,72,70,0.35)'; ctx.fillRect(x + 2, y + 25, 28, 3);
                 ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x + 2, y + 25, 28, 1);
@@ -609,10 +610,10 @@ export class ChangshaLowPolyWorld {
           ctx.globalAlpha = 0.20; ctx.fillStyle = st.mullion;
           for (let x = 0; x < 512; x += 64) ctx.fillRect(x, 0, 2, 512);
           ctx.globalAlpha = 1;
-          for (let i = 0; i < 16; i++) { // 雨水污渍水痕（克制，防立面显脏）
+          for (let i = 0; i < (st.ac ? 52 : 12); i++) { // 雨水污渍水痕（克制，防立面显脏）
             const sx = rnd() * 512, sy = rnd() * 380, len = 50 + rnd() * 200;
             const g2 = ctx.createLinearGradient(0, sy, 0, sy + len);
-            g2.addColorStop(0, 'rgba(38,44,50,0.05)'); g2.addColorStop(1, 'rgba(38,44,50,0)');
+            g2.addColorStop(0, 'rgba(38,44,50,0.10)'); g2.addColorStop(1, 'rgba(38,44,50,0)');
             ctx.fillStyle = g2; ctx.fillRect(sx, sy, 2 + rnd() * 4, len);
           }
           for (let i = 0; i < 600; i++) {
@@ -650,14 +651,14 @@ export class ChangshaLowPolyWorld {
           let seed = 24680;
           const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
           for (let y = 0; y < 512; y += 32) {
-            const floorLit = 0.26 + rnd() * 0.50; // 每层亮灯率不同：办公层成片亮、住宅层零星亮
+            const floorLit = 0.12 + rnd() * 0.43; // 每层亮灯率不同：办公层成片亮、住宅层零星亮
             for (let x = 0; x < 512; x += 32) {
               if (rnd() > floorLit) continue;
               const warm = rnd();
               ctx.fillStyle = warm < 0.72 ? '#ffc978' : warm < 0.9 ? '#ffe3b0' : '#cfe6f7';
               ctx.globalAlpha = 0.62 + rnd() * 0.38;
               ctx.fillRect(x + 5, y + 7, 22, 18);
-              ctx.globalAlpha = 0.95; // 窗芯高光，远看是一颗颗规整的灯
+              ctx.globalAlpha = 0.32 + warm * 0.36; // 窗芯高光，远看是一颗颗规整的灯
               ctx.fillStyle = '#fff3d6';
               ctx.fillRect(x + 9, y + 10, 14, 11);
             }
@@ -671,7 +672,7 @@ export class ChangshaLowPolyWorld {
         })();
         const wallMats = facadeStyles.map((st, i) => {
           const tex = makeAtlasTex(st);
-          return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.035, vertexColors: true,
+          return new THREE.MeshStandardMaterial({ map: tex, bumpMap: this.isMobile ? null : tex, bumpScale: st.ac ? 0.022 : 0.006, vertexColors: true,
             emissive: 0xffffff, emissiveMap: emissiveTex, emissiveIntensity: 0, ...wallPhys[i] });
         });
         this._wallMats = wallMats;
@@ -723,7 +724,7 @@ export class ChangshaLowPolyWorld {
         const tierCounts = { glass: 0, office: 0, old: 0, residential: 0 };
 
         const exclusions = [
-          { ...gpsToWorld(REAL_GPS.wuyi.lat, REAL_GPS.wuyi.lng), r: 2.6 },
+          { ...gpsToWorld(REAL_GPS.wuyi.lat, REAL_GPS.wuyi.lng), r: 1.8 },
           { ...gpsToWorld(REAL_GPS.xihu.lat, REAL_GPS.xihu.lng), r: 3.0 },
           { ...gpsToWorld(REAL_GPS.spot_oilfactory.lat, REAL_GPS.spot_oilfactory.lng), r: 3.6 },
         ];
@@ -1054,12 +1055,18 @@ export class ChangshaLowPolyWorld {
 
         const isMain = (r) => r.c === 'trunk' || r.c === 'primary' || r.c === 'secondary';
         const isPrimary = (r) => r.c === 'trunk' || r.c === 'primary';
-        strokeRoads(() => true, r => isMain(r) ? 1.10 : 0.68, '#8f9692'); // 人行道/路沿（小巷不放大压楼）
-        strokeRoads(r => !isMain(r), 0.55, '#6e767c');                     // 支路与老街小巷（约8米宽，贴合老街尺度）
-        strokeRoads(isMain, 0.94, '#454f58');                              // 主干道深沥青
-        strokeRoads(isPrimary, 0.80, 'rgba(255,255,255,0.08)');            // 车道磨光反光带
-        strokeRoads(isMain, 0.045, 'rgba(255,255,255,0.55)', [11, 15]);    // 中线虚线
-        strokeRoads(isPrimary, 0.03, 'rgba(255,214,120,0.35)', [26, 26]);  // 主干道暖色标线点缀
+        strokeRoads(() => true, r => isMain(r) ? 1.10 : 0.68, '#a09d92'); // 人行道/路沿（小巷不放大压楼）
+        strokeRoads(r => !isMain(r), 0.55, '#777775');                     // 支路与老街小巷（约8米宽，贴合老街尺度）
+        strokeRoads(isMain, 0.94, '#505356');                              // 主干道深沥青
+        // 沿原贝塞尔中心线烘焙重铺段和轮迹；宽度、间距按地图比例换算。
+        ctx.lineCap = 'butt';
+        const units = (...ds) => ds.map(d => d * pxPerUnit);
+        strokeRoads(isMain, 0.89, 'rgba(32,31,30,0.16)', units(1.4, 5, 0.55, 9));
+        strokeRoads(isPrimary, 0.72, 'rgba(218,210,196,0.12)');
+        strokeRoads(isPrimary, 0.46, 'rgba(37,39,41,0.18)');
+        strokeRoads(isMain, 0.045, 'rgba(238,234,214,0.52)', units(0.65, 0.94));
+        strokeRoads(isPrimary, 0.03, 'rgba(238,192,106,0.32)', units(2.4, 2.7));
+        ctx.lineCap = 'round';
 
         // 3c. 建筑落地接触遮蔽：沿每栋轮廓烘焙柔和暗晕（环境遮蔽感，建筑不再像贴纸浮在地面）
         ctx.lineJoin = 'round';
@@ -1107,6 +1114,7 @@ export class ChangshaLowPolyWorld {
           new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
           this.roadMat = new THREE.MeshStandardMaterial({ map: roadTex, transparent: true, depthWrite: false, roughness: 0.96, metalness: 0, envMapIntensity: 0.3, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
         );
+        this.applyRoadFinish();
         roadPlane.rotation.x = -Math.PI / 2;
         roadPlane.position.set(MAP_CX, 0.115, MAP_CZ);
         roadPlane.receiveShadow = true;
@@ -1120,12 +1128,25 @@ export class ChangshaLowPolyWorld {
       .catch(() => this.progress(86, '正在安放地标建筑…'));
   }
 
+  // OSM 异步到达时也要匹配已经生效的天气。
+  applyRoadFinish() {
+    if (!this.roadMat) return;
+    const wet = this._weather === 'rain';
+    this.roadMat.color.setHex(wet ? 0xc6cbd0 : 0xffffff);
+    this.roadMat.roughness = wet ? 0.46 : 0.94;
+    this.roadMat.envMapIntensity = wet ? 0.84 : 0.30;
+  }
+
   applyWindowGlow() {
     if (!this._wallMats) return;
-    const v = this._lightMode === 'twilight' ? 1.35
+    const v = this._lightMode === 'twilight' ? 1.08
       : this._lightMode === 'sunset' ? 0.70
       : this._lightMode === 'dawn' ? 0.30 : 0;
-    this._wallMats.forEach(m => { m.emissiveIntensity = v; });
+    this._wallMats.forEach((m, i) => {
+      m.userData.dayEnv ??= m.envMapIntensity;
+      m.envMapIntensity = m.userData.dayEnv * (1 - 0.60 * v);
+      m.emissiveIntensity = v * [0.85, 0.95, 0.76, 0.52, 0.72][i];
+    });
   }
 
   // 真实天气（Open-Meteo 当前天气码映射）：clear/cloud/fog/rain/snow，失败时保持 clear 按时段兜底
@@ -1215,44 +1236,44 @@ export class ChangshaLowPolyWorld {
       this.sun.color.setHex(0xffc184); this.sun.intensity = 2.7;
       this.sunDir.set(62, 17, 12).normalize(); // 清晨太阳自东边低角度升起
       this.cityGlow.intensity = 2;
-      if (this.waterMat) { this.waterMat.color.setHex(0xd9b49a); this.waterMat.envMapIntensity = 1.9; }
+      if (this.waterMat) this.waterMat.color.setHex(0xb8ad9a);
       neon = 0.25; reflect = 0.35; dufuGold = 0.35; shoreLamp = 0.35;
-      if (U) { U.exposure.value = 1.10; U.hazeColor.value.setHex(0xe3c4b2); U.hazeStrength.value = 0.30; U.saturation.value = 1.16; }
+      if (U) { U.exposure.value = 1.01; U.hazeColor.value.setHex(0xe3c4b2); U.hazeStrength.value = 0.30; U.saturation.value = 0.99; }
     } else if (mode === 'sunset') {
-      // 橘子洲晚霞：天顶灰紫蓝 → 中层珊瑚橙红 → 地平线熔金，江面整片橙红反射
+      // 橘子洲晚霞：天顶灰紫蓝 → 低空霞色，保留江水本色
       this.scene.background.setHex(0xe08a5e);
       this.scene.fog.color.setHex(0xd98d68); this.scene.fog.near = 105; this.scene.fog.far = 310;
-      setSky(0x54688f, 0xe2704e, 0xffb347, 0xffd27a);
+      setSky(0x596d90, 0xd89579, 0xf1bb89, 0xffd27a);
       this.hemi.color.setHex(0xf2c49b); this.hemi.groundColor.setHex(0x5f564e); this.hemi.intensity = 0.74;
-      this.sun.color.setHex(0xff9a4d); this.sun.intensity = 3.1;
+      this.sun.color.setHex(0xffae70); this.sun.intensity = 2.85;
       this.sunDir.set(-66, 13, 18).normalize(); // 夕阳沉入岳麓山方向，幕墙吃满金光
       this.cityGlow.intensity = 5;
-      if (this.waterMat) { this.waterMat.color.setHex(0xe08a5a); this.waterMat.envMapIntensity = 2.3; }
+      if (this.waterMat) this.waterMat.color.setHex(0xb7977e);
       neon = 0.75; reflect = 0.85; dufuGold = 1.0; shoreLamp = 0.8;
-      if (U) { U.exposure.value = 1.12; U.hazeColor.value.setHex(0xd98d68); U.hazeStrength.value = 0.28; U.saturation.value = 1.18; }
+      if (U) { U.exposure.value = 0.98; U.hazeColor.value.setHex(0xd98d68); U.hazeStrength.value = 0.28; U.saturation.value = 1.02; }
     } else if (mode === 'twilight') {
       // 蓝调夜景：深蓝天幕压暗环境，亮窗/霓虹/桥灯/江阁金光成为主角，灯光倒影铺江面
       this.scene.background.setHex(0x16233a);
       this.scene.fog.color.setHex(0x1d2c44); this.scene.fog.near = 95; this.scene.fog.far = 300;
-      setSky(0x101e36, 0x274268, 0x4a4a5e, 0x8fb0d8);
+      setSky(0x101e36, 0x274268, 0x4a4a5e, 0x000000);
       this.hemi.color.setHex(0x8fa8c8); this.hemi.groundColor.setHex(0x363e48); this.hemi.intensity = 0.58;
-      this.sun.color.setHex(0xb9cdea); this.sun.intensity = 1.05;
+      this.sun.color.setHex(0xb9cdea); this.sun.intensity = 0.72;
       this.sunDir.set(26, 54, 26).normalize();
       this.cityGlow.intensity = 9;
-      if (this.waterMat) { this.waterMat.color.setHex(0x2c4a68); this.waterMat.envMapIntensity = 1.8; }
+      if (this.waterMat) this.waterMat.color.setHex(0x284157);
       neon = 1.0; reflect = 1.0; dufuGold = 1.0; shoreLamp = 1.0;
-      if (U) { U.exposure.value = 1.16; U.hazeColor.value.setHex(0x1d2c44); U.hazeStrength.value = 0.32; U.saturation.value = 1.18; }
+      if (U) { U.exposure.value = 1.04; U.hazeColor.value.setHex(0x1d2c44); U.hazeStrength.value = 0.32; U.saturation.value = 1.03; }
     } else {
       this.scene.background.setHex(0x9fc6e4);
-      this.scene.fog.color.setHex(0xc3d0da); this.scene.fog.near = 135; this.scene.fog.far = 350;
-      setSky(0x2f6fb4, 0x8fc3e8, 0xe9f1e4, 0xfff0d0);
+      this.scene.fog.color.setHex(0xc3d0da); this.scene.fog.near = 94; this.scene.fog.far = 295;
+      setSky(0x537fa8, 0xa3bfd3, 0xd8deda, 0xfff0d0);
       this.hemi.color.setHex(0xdcebf7); this.hemi.groundColor.setHex(0x6e7a72); this.hemi.intensity = 0.62;
-      this.sun.color.setHex(0xffe7c4); this.sun.intensity = 3.7;
+      this.sun.color.setHex(0xffedd7); this.sun.intensity = 3.22;
       this.sunDir.set(48, 72, 38).normalize();
       this.cityGlow.intensity = 0;
-      if (this.waterMat) { this.waterMat.color.setHex(0x93aeb2); this.waterMat.envMapIntensity = 1.25; }
+      if (this.waterMat) this.waterMat.color.setHex(0x809c98);
       neon = 0.16; reflect = 0.10;
-      if (U) { U.exposure.value = 1.08; U.hazeColor.value.setHex(0xc3d0da); U.hazeStrength.value = 0.26; U.saturation.value = 1.17; }
+      if (U) { U.exposure.value = 1.02; U.hazeColor.value.setHex(0xc3d0da); U.hazeStrength.value = 0.26; U.saturation.value = 1.04; }
     }
     // 天气修正：阴/多云压太阳抬环境光，雨雪雾收雾距降饱和，雨天地面湿润反光
     const wx = this._weather || 'clear';
@@ -1275,8 +1296,20 @@ export class ChangshaLowPolyWorld {
       this.scene.fog.near = Math.min(this.scene.fog.near, 48); this.scene.fog.far = Math.min(this.scene.fog.far, 180);
       if (U) U.saturation.value *= 0.9;
     }
-    if (this.groundMat) { this.groundMat.roughness = wet ? 0.38 : 0.96; this.groundMat.envMapIntensity = wet ? 1.1 : 0.35; }
-    if (this.roadMat) { this.roadMat.roughness = wet ? 0.30 : 0.96; this.roadMat.envMapIntensity = wet ? 1.3 : 0.3; }
+    // 天际、深度雾和江面使用同一时段的散射色，避免雨雾天出现色带。
+    const sky = this.skyUniforms;
+    sky.bot.value.copy(this.scene.fog.color);
+    if (wx !== 'clear') {
+      const cloud = wx === 'fog' ? 0.86 : wx === 'cloud' ? 0.38 : 0.65;
+      sky.mid.value.lerp(sky.bot.value, cloud);
+      sky.top.value.lerp(sky.bot.value, cloud * 0.8);
+      sky.sunCol.value.multiplyScalar(1 - cloud);
+    }
+    if (U) U.hazeColor.value.copy(sky.bot.value);
+    else this.renderer.toneMappingExposure = mode === 'twilight' ? 1.08 : 1.0;
+    if (this.waterMat) this.waterMat.roughness = wet ? 0.36 : 0.24;
+    if (this.groundMat) { this.groundMat.roughness = wet ? 0.56 : 0.96; this.groundMat.envMapIntensity = wet ? 0.72 : 0.35; }
+    this.applyRoadFinish();
     if (this.neonMats) this.neonMats.forEach(m => { m.opacity = neon; });
     if (this.reflectMats) this.reflectMats.forEach(m => { m.opacity = reflect * m.userData.base; });
     if (this.dufuGlowMats) this.dufuGlowMats.forEach(m => { m.emissiveIntensity = dufuGold * 0.45; });
@@ -1334,34 +1367,47 @@ export class ChangshaLowPolyWorld {
 
   // 1. 1:1 真实地理方位地形（Sydney Atlas 建筑沙盘配色：雾蓝湘江 + 米白城市基底 + 淡橄榄绿洲岛山体）
   buildTerrainAndWater() {
-    // 2026-12-18 合并电脑版水面：青灰底色 #5e91a2 + 椭圆涟漪弧（保留本地昼/夕/夜水色与高反射，不套旧版 roughness 0.42）
-    this.waterTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 512;
-      const g = c.getContext('2d'); g.fillStyle = '#557887'; g.fillRect(0, 0, 512, 512);
-      let wSeed = 46821;
-      const wRand = () => { wSeed = (wSeed * 16807) % 2147483647; return wSeed / 2147483647; };
-      for (let i = 0; i < 190; i++) {
-        const x = wRand() * 512, y = wRand() * 512;
-        g.beginPath();
-        g.ellipse(x, y, 8 + wRand() * 30, 1 + wRand() * 2.2, -0.18, 0, Math.PI * (0.55 + wRand() * 0.9));
-        g.strokeStyle = wRand() > 0.52 ? 'rgba(235,248,240,0.22)' : 'rgba(20,55,70,0.18)';
-        g.lineWidth = 1 + wRand() * 2;
-        g.stroke();
-      }
-      for (let i = 0; i < 240; i++) {
-        g.strokeStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(20,48,66,0.10)';
-        g.lineWidth = 1 + Math.random() * 2;
-        const y = Math.random() * 512, x = Math.random() * 512, len = 36 + Math.random() * 120;
-        g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + len / 2, y + 6 - Math.random() * 12, x + len, y); g.stroke();
-      }
-      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(10, 8);
-      t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); return t; })();
-    this.waterMat = new THREE.MeshStandardMaterial({ map: this.waterTex, color: 0x93aeb2, roughness: 0.14, metalness: 0.08, envMapIntensity: 1.6 });
+    // 同一张流动贴图：跨边界补画风纹，避免平铺接缝和规则白弧。
+    const c = document.createElement('canvas'); c.width = c.height = 512;
+    const g = c.getContext('2d');
+    g.fillStyle = '#778b85'; g.fillRect(0, 0, 512, 512);
+    let seed = 46821;
+    const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let i = 0; i < 3200; i++) {
+      const x = rand() * 512, y = rand() * 512, len = 3 + rand() * 22;
+      const thick = 0.45 + rand() * 1.25, angle = -0.14 + 0.24 * rand();
+      g.fillStyle = rand() < 0.48 ? 'rgba(218,231,220,0.14)' : 'rgba(24,54,57,0.23)';
+      const ripple = (u, v) => {
+        g.beginPath(); g.ellipse(u, v, len, thick, angle, 0, Math.PI * 2); g.fill();
+      };
+      const dx = x < len ? 512 : x > 512 - len ? -512 : 0;
+      const dy = y < 6 ? 512 : y > 506 ? -512 : 0;
+      ripple(x, y);
+      if (dx) ripple(x + dx, y);
+      if (dy) ripple(x, y + dy);
+      if (dx && dy) ripple(x + dx, y + dy);
+    }
+    this.waterTex = new THREE.CanvasTexture(c);
+    this.waterTex.colorSpace = THREE.SRGBColorSpace;
+    this.waterTex.wrapS = this.waterTex.wrapT = THREE.RepeatWrapping;
+    this.waterTex.repeat.set(10, 8);
+    this.waterTex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    this.waterMat = new THREE.MeshStandardMaterial({ map: this.waterTex, color: 0x809c98, roughness: 0.24, metalness: 0, envMapIntensity: 0.32 });
+    // r160：复用 map_fragment 的线性采样和天光 uniform，不渲染第二台相机。
+    this.waterMat.onBeforeCompile = shader => {
+      shader.uniforms.riverSky = this.skyUniforms.mid;
+      shader.fragmentShader = 'uniform vec3 riverSky;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
+        float edge = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+        float wave = smoothstep(0.16, 0.43, sampledDiffuseColor.g);
+        float sheen = (0.04 + 0.62 * edge * edge * edge) * (0.6 + wave);
+        outgoingLight = mix(outgoingLight, riverSky, min(sheen, 0.72));
+        #include <opaque_fragment>`);
+    };
     const water = new THREE.Mesh(new THREE.PlaneGeometry(340, 280), this.waterMat);
     water.rotation.x = -Math.PI / 2; water.position.y = -0.4; water.receiveShadow = true;
     this.scene.add(water);
 
-    const waveMat = new THREE.MeshBasicMaterial({ color: 0xeaf6ff, transparent: true, opacity: 0.30, depthWrite: false });
+    const waveMat = new THREE.MeshBasicMaterial({ color: 0xc1d3cd, transparent: true, opacity: 0.045, depthWrite: false });
     for (let z = -45; z <= 55; z += 8) {
       const wv = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.28), waveMat);
       wv.rotation.x = -Math.PI / 2; wv.position.set(-30 - (z % 3) * 1.5, -0.34, z);
@@ -1377,7 +1423,7 @@ export class ChangshaLowPolyWorld {
     // 东岸：西缘沿真实弯曲岸线挤出的陆地（深灰沥青/石板底色，压暗地面衬托建筑与树冠）
     // 2026-12-18 合并电脑版地面：灰暖铺装（底色由冷灰 #7c8380 向电脑版 #99958b 靠拢取 #86837b，保留本地压暗衬托建筑）+ 细颗粒/低对比石面斑块，弱化规则网格
     const groundTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 512;
-      const g = c.getContext('2d'); g.fillStyle = '#767a70'; g.fillRect(0,0,512,512);
+      const g = c.getContext('2d'); g.fillStyle = '#88867d'; g.fillRect(0,0,512,512);
       let gSeed = 73129;
       const gRand = () => { gSeed = (gSeed * 16807) % 2147483647; return gSeed / 2147483647; };
       for (let i = 0; i < 90; i++) { g.fillStyle = Math.random()>0.5?'rgba(52,50,44,0.10)':'rgba(190,182,164,0.08)';
@@ -1395,7 +1441,7 @@ export class ChangshaLowPolyWorld {
           g.beginPath(); g.moveTo(px, py + ph); g.lineTo(px + pw * 0.72, py + ph); g.stroke();
         }
       }
-      g.strokeStyle = 'rgba(48,46,40,0.10)'; g.lineWidth = 1.2;
+      g.strokeStyle = 'rgba(48,46,40,0.055)'; g.lineWidth = 1.2;
       for (let i = 0; i <= 512; i += 64) {
         g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 512); g.stroke();
         g.beginPath(); g.moveTo(0, i); g.lineTo(512, i); g.stroke();
@@ -1699,9 +1745,9 @@ export class ChangshaLowPolyWorld {
     // (1) 黄兴铜像广场（1:1 真实街区尺度：精致花岗岩圆台 + 暖红基座 + 纤细青铜像，绝不比旁边楼高）
     const pWuyi = gpsToWorld(REAL_GPS.wuyi.lat, REAL_GPS.wuyi.lng);
     const hxGroup = new THREE.Group();
-    const plazaRing = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.05, 0.14, 24), new THREE.MeshStandardMaterial({ color: 0xd8d5ce, roughness: 0.85 }));
+    const plazaRing = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.42, 0.14, 24), new THREE.MeshStandardMaterial({ color: 0xd8d5ce, roughness: 0.85 }));
     plazaRing.position.y = 0.18;
-    const redBase = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, 0.3, 4), new THREE.MeshStandardMaterial({ color: 0xa6423a, flatShading: true, roughness: 0.68 }));
+    const redBase = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.96, 0.3, 4), new THREE.MeshStandardMaterial({ color: 0xa6423a, flatShading: true, roughness: 0.68 }));
     redBase.rotation.y = Math.PI / 4; redBase.position.y = 0.38;
     const ped = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.75, 0.65), new THREE.MeshStandardMaterial({ color: 0x343f4b, roughness: 0.45 }));
     ped.position.y = 0.88;
@@ -2837,7 +2883,7 @@ export class ChangshaLowPolyWorld {
     const hx = gpsToWorld(REAL_GPS.wuyi.lat, REAL_GPS.wuyi.lng);
     for (let i = 0; i < 8; i++) {
       const a = i / 8 * Math.PI * 2 + 0.4;
-      tryAdd(hx.x + Math.cos(a) * 3.4, hx.z + Math.sin(a) * 3.4);
+      tryAdd(hx.x + Math.cos(a) * 2.5, hx.z + Math.sin(a) * 2.5);
     }
     if (!spots.length) return;
 
@@ -3308,15 +3354,16 @@ export class ChangshaLowPolyWorld {
   buildNeonSigns() {
     this.neonMats = [];
     const words = ['长沙', '口味虾', '臭豆腐', '奶茶铺', '老字号', '解放西', '太平街', '小龙虾', '糖油粑粑', '剁椒鱼头', '五一广场', '坡子街']; // 泛称避商标
-    const palette = ['#ff2d55', '#ff9500', '#ffd60a', '#32e6ff', '#ff5ee1', '#7CFC00', '#ff6b35', '#4da3ff'];
+    const palette = ['#ff5454', '#ffae69', '#ffd691', '#63cddc', '#ef83aa', '#8bd1b0', '#fd7954', '#78acde'];
     const makeSignTex = (word, color) => {
       const c = document.createElement('canvas'); c.width = 96; c.height = 384;
       const g = c.getContext('2d');
       g.fillStyle = 'rgba(12,10,18,0.92)'; g.fillRect(0, 0, 96, 384);
-      g.strokeStyle = color; g.lineWidth = 5; g.strokeRect(6, 6, 84, 372);
+      g.shadowColor = color; g.shadowBlur = 12;
+      g.strokeStyle = color; g.lineWidth = 3; g.strokeRect(6, 6, 84, 372);
       g.fillStyle = color; g.font = '900 52px "PingFang SC", "Microsoft YaHei", sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.shadowColor = color; g.shadowBlur = 16;
+      g.shadowBlur = 9;
       const chars = word.split('');
       const step = Math.min(76, 340 / chars.length);
       chars.forEach((ch, i) => g.fillText(ch, 48, 192 + (i - (chars.length - 1) / 2) * step));
@@ -3326,6 +3373,8 @@ export class ChangshaLowPolyWorld {
     const texCache = words.map((w, i) => makeSignTex(w, palette[i % palette.length]));
     const addSign = (x, y, z, ry, i, h = 1.8) => {
       const mat = new THREE.MeshBasicMaterial({ map: texCache[i % texCache.length], transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+      mat.forceSinglePass = true; // 平面双面透明招牌无需背、正两次绘制
+      mat.color.setScalar(0.88 + (i * 7 % 11) * 0.036);
       this.neonMats.push(mat);
       const m = new THREE.Mesh(new THREE.PlaneGeometry(h * 0.25, h), mat);
       m.position.set(x, y, z); m.rotation.y = ry;
@@ -3363,9 +3412,9 @@ export class ChangshaLowPolyWorld {
       const side = g.createLinearGradient(0, 0, 64, 0);
       side.addColorStop(0, 'rgba(0,0,0,0)'); side.addColorStop(0.5, 'rgba(0,0,0,1)'); side.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = side; g.fillRect(0, 0, 64, 256);
-      g.globalCompositeOperation = 'source-over';
-      for (let k = 0; k < 260; k++) { // 水纹碎光
-        g.fillStyle = `rgba(0,0,0,${0.12 + Math.random() * 0.3})`;
+      g.globalCompositeOperation = 'destination-out';
+      for (let k = 0; k < 480; k++) { // 水纹碎光
+        g.fillStyle = `rgba(0,0,0,${0.22 + Math.random() * 0.56})`;
         g.fillRect(Math.random() * 64, Math.random() * 256, 4 + Math.random() * 16, 1.6);
       }
       const t = new THREE.CanvasTexture(c);
@@ -3374,6 +3423,7 @@ export class ChangshaLowPolyWorld {
     const streak = (x, z, w, len, color, base, ry = 0) => {
       const mat = new THREE.MeshBasicMaterial({ map: gradTex, color, transparent: true, opacity: 0,
         blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      mat.forceSinglePass = true;
       mat.userData.base = base;
       this.reflectMats.push(mat);
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, len), mat);
@@ -4136,7 +4186,6 @@ export class ChangshaLowPolyWorld {
     // 多通道渲染：MSAA 离屏（含深度）→ 合成 Shader；无 WebGL2 时直出
     if (this.post) {
       this.post.uniforms.time.value = t;
-      this.post.uniforms.focusDist.value = this.camera.position.distanceTo(this.camTarget);
       this.renderer.setRenderTarget(this.post.rt);
       this.renderer.render(this.scene, this.camera);
       this.renderer.setRenderTarget(null);
