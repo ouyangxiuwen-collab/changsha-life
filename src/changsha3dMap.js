@@ -18,10 +18,10 @@ export function gpsToWorld(lat, lng) {
 export const REAL_GPS = {
   wuyi_center: { lat: 28.1956, lng: 112.9765 }, // 五一广场十字路口（地铁网红口）
   ifs:         { lat: 28.1937, lng: 112.9792 }, // IFS 国金中心（五一大道南、黄兴路东）
-  taiping:     { lat: 28.1941, lng: 112.9722 }, // 太平老街（五一大道南、临湘江东岸）
+  taiping:     { lat: 28.19632, lng: 112.97191 }, // 太平老街牌坊（街心 x=-18.0、五一大道南口 z=-3.2；2026-12-20 纠偏，旧值偏东29米且在街中段）
   jiefangxi:   { lat: 28.1917, lng: 112.9752 }, // 解放西 · 超级零食王国
   wuyi:        { lat: 28.192791, lng: 112.976538 }, // 黄兴铜像（步行街北口中轴 x≈0.15、z≈12.45；2026-12-19 西移约26米纠偏）
-  pozi:        { lat: 28.1895, lng: 112.9728 }, // 坡子街 · 火宫殿（黄兴铜像西、太平老街南）
+  pozi:        { lat: 28.18982, lng: 112.9728 }, // 坡子街 · 火宫殿牌楼（坡子街南侧临街 z=25.6；2026-12-20 纠偏，旧值偏南35米不在街边）
   xihu:        { lat: 28.18676, lng: 112.96877 }, // 西湖路 · 杜甫江阁（吸附 OSM 杜甫江阁建筑中心 (-30.3, 39.2)，东岸岸线弯曲后临江落位）
   chaozong:    { lat: 28.2045, lng: 112.9742 }, // 潮宗街 · 湘雅路南（五一大道北）
   caie:        { lat: 28.1930, lng: 112.9835 }, // 蔡锷路 · 安家小区（IFS 以东）
@@ -514,7 +514,7 @@ export class ChangshaLowPolyWorld {
           if (id === 'taiping') model.scale.x *= 0.62;
           if (id === 'xihu') { model.scale.z *= 1.18; model.scale.x *= 0.94; }
           if (id === 'wuyi') model.traverse(c => { // 黄兴铜像广场底盘缩小，避免压步行街口
-            if (c.name === 'Plaza' || c.name === 'PlazaStep') { c.scale.x *= 0.68; c.scale.z *= 0.68; }
+            if (c.name === 'Plaza' || c.name === 'PlazaStep') { c.scale.x *= 0.45; c.scale.z *= 0.45; } // 2026-12-20 广场圆盘直径约48米收至约28米，不再压解放西路与步行街口
           });
           model.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true;
             if (id === 'ifs') {
@@ -2070,7 +2070,7 @@ export class ChangshaLowPolyWorld {
     // (1) 黄兴铜像广场（1:1 真实街区尺度：精致花岗岩圆台 + 暖红基座 + 纤细青铜像，绝不比旁边楼高）
     const pWuyi = gpsToWorld(REAL_GPS.wuyi.lat, REAL_GPS.wuyi.lng);
     const hxGroup = new THREE.Group();
-    const plazaRing = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.42, 0.14, 24), new THREE.MeshStandardMaterial({ color: 0xd8d5ce, roughness: 0.85 }));
+    const plazaRing = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.95, 0.14, 24), new THREE.MeshStandardMaterial({ color: 0xd8d5ce, roughness: 0.85 }));
     plazaRing.position.y = 0.18;
     const redBase = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.96, 0.3, 4), new THREE.MeshStandardMaterial({ color: 0xa6423a, flatShading: true, roughness: 0.68 }));
     redBase.rotation.y = Math.PI / 4; redBase.position.y = 0.38;
@@ -2086,9 +2086,9 @@ export class ChangshaLowPolyWorld {
     this.scene.add(hxGroup);
     this.districtMeshes.wuyi = hxGroup;
 
-    // (2) IFS 国金中心（精准对齐 OSM 真实街区中心 (8.85, 5.7)，由 1:1 真实比例 ifs.glb 热替换！）
+    // (2) IFS 国金中心（对齐 OSM 裙楼轮廓 x1.6..16.6/z2.3..9.7 包围盒中心 (9.1, 6.1)，ifs.glb 热替换）
     const ifsGroup = new THREE.Group();
-    ifsGroup.position.set(8.85, 0, 5.7);
+    ifsGroup.position.set(9.1, 0, 6.1); // 2026-12-20 对齐 OSM 裙楼包围盒中心(9.1,6.0)，旧值偏西北约12米、裙楼西界压黄兴路
     this.scene.add(ifsGroup);
     this.districtMeshes.ifs = ifsGroup;
 
@@ -2337,16 +2337,16 @@ export class ChangshaLowPolyWorld {
     // 旧版 14×8.2 巨幕悬在 y=16.5 塔前正前方，把双塔整段遮住只剩悬空黑牌
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.5, roughness: 0.4 });
     const frame = new THREE.Mesh(new THREE.BoxGeometry(9.8, 5.6, 0.22), frameMat);
-    frame.position.set(6.6, 4.4, 9.18);
+    frame.position.set(6.85, 4.4, 9.58);
     this.scene.add(frame);
     // 支撑柱落到裙楼屋面/地面，巨幕不悬空
-    [[2.6], [10.6]].forEach(([sx]) => {
+    [[2.85], [10.85]].forEach(([sx]) => {
       const strut = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.4, 0.28), frameMat);
-      strut.position.set(sx, 2.2, 9.05); strut.castShadow = true; this.scene.add(strut);
+      strut.position.set(sx, 2.2, 9.45); strut.castShadow = true; this.scene.add(strut);
     });
     const giantMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const giant = new THREE.Mesh(new THREE.PlaneGeometry(9.4, 5.2), giantMat);
-    giant.position.set(6.6, 4.4, 9.32);
+    giant.position.set(6.85, 4.4, 9.72);
     giant.userData.clickMeta = { type: 'billboard', id: 'bb_wuyi' };
     frame.userData.clickMeta = { type: 'billboard', id: 'bb_wuyi' };
     this.clickTargets.push(giant, frame);
@@ -3338,8 +3338,8 @@ export class ChangshaLowPolyWorld {
     const streets = [
       { axis: 'v', at: 0.15, from: -4, to: 42, dist: 1.7 },   // 黄兴路步行街（街心实测x≈0.15，旧轴1.2偏东约26m）
       { axis: 'h', at: -6.5, from: -24, to: 28, dist: 3.6 },  // 五一大道
-      { axis: 'v', at: -16.2, from: -2, to: 16, dist: 2.6 },  // 太平街
-      { axis: 'h', at: 27.0, from: -20, to: -7, dist: 2.6 }   // 坡子街
+      { axis: 'v', at: -18.0, from: -2, to: 16, dist: 2.6 },  // 太平街（街心实测 x=-18.0，旧轴 -16.2 偏东45米）
+      { axis: 'h', at: 24.3, from: -20, to: -7, dist: 2.6 }   // 坡子街（街心实测 z=24.3，旧轴 27.0 偏南67米）
     ];
     const signs = words.map(() => []); // per texture: [x,y,z,ry,len]
     const awnings = [];
@@ -3643,8 +3643,8 @@ export class ChangshaLowPolyWorld {
         stats.zebraStripes++;
       }
     };
-    crossing(-16.2, -10.6, 0); crossing(-16.2, -2.4, 0);       // 太平街口跨五一大道
-    crossing(-16.2, 24.6, 0); crossing(-13.9, 27, Math.PI / 2); // 太平×坡子
+    crossing(-18.0, -10.6, 0); crossing(-18.0, -2.4, 0);       // 太平街口跨五一大道
+    crossing(-18.0, 22.2, 0); crossing(-15.7, 24.3, Math.PI / 2); // 太平南延×坡子街
 
     // ---- 合批提交 ----
     const dummy = new THREE.Object3D();
