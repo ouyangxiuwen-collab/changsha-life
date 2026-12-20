@@ -492,6 +492,11 @@ export class ChangshaLowPolyWorld {
         if (!res.ok) { glbDone(); return; }
         this.gltfLoader.load(url, (gltf) => {
           const model = gltf.scene;
+          // 【地标形态纠错样板 20261219，未部署】黄兴铜像去帽、杜甫江阁删虚构宝顶尖塔：
+          // GLB 节点有命名（HatBrim/HatTop、Spire_*），在包围盒/缩放计算前整节点移除，
+          // 这样 targetHeight 按去帽/去尖后的真实轮廓重新缩放，不留悬空残件。
+          if (id === 'wuyi') ['HatBrim', 'HatTop'].forEach(n => model.getObjectByName(n)?.removeFromParent());
+          if (id === 'xihu') ['Spire_Base', 'Spire_Orb', 'Spire_Tip'].forEach(n => model.getObjectByName(n)?.removeFromParent());
           // juzizhou.glb 已按真实比例 高32×长83×宽41 建模（缓坡山体肩部+大头像+两侧后飘头发），不再拉伸变形
           const box = new THREE.Box3().setFromObject(model);
           const size = new THREE.Vector3();
@@ -505,6 +510,9 @@ export class ChangshaLowPolyWorld {
           model.position.x -= center.x;
           model.position.z -= center.z;
           model.position.y -= newBox.min.y - 0.21;
+          // 【样板】太平牌坊收窄（宽 3.61→约2.24 单位）、杜甫江阁南北拉长（z×1.18、x×0.94）
+          if (id === 'taiping') model.scale.x *= 0.62;
+          if (id === 'xihu') { model.scale.z *= 1.18; model.scale.x *= 0.94; }
           if (id === 'wuyi') model.traverse(c => { // 黄兴铜像广场底盘缩小，避免压步行街口
             if (c.name === 'Plaza' || c.name === 'PlazaStep') { c.scale.x *= 0.68; c.scale.z *= 0.68; }
           });
@@ -548,11 +556,113 @@ export class ChangshaLowPolyWorld {
               });
             }
             r3Landmark(this,id,model);
+            this.landmarkSampleFix(id, model, wrap); // 【样板】匾额/油罐群/连廊补件
           }
           glbDone();
         }, undefined, () => glbDone());
       }).catch(() => glbDone()), slotIdx * 320);
     });
+  }
+
+  // 【地标形态纠错样板 20261219，未部署】GLB 加载后的补件：太平匾字、油罐群扩容+锈迹、杜甫江阁南北连廊。
+  // 全部程序化贴图、合批几何，不改地图 JSON/GPS/玩法；wrap 局部坐标 = 世界坐标减地标落位。
+  landmarkSampleFix(id, model, wrap) {
+    const rustTex = () => { // 锈迹斑驳罐壁：灰白底+竖向锈痕+横向焊缝+斑块
+      if (this._rustTex) return this._rustTex;
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      const x = c.getContext('2d');
+      x.fillStyle = '#e3ded2'; x.fillRect(0, 0, 256, 256);
+      let seed = 1936; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+      for (let i = 0; i < 55; i++) { // 竖向锈痕
+        const sx = rnd() * 256, sy = rnd() * 160, len = 30 + rnd() * 110, w = 2 + rnd() * 9;
+        const g = x.createLinearGradient(0, sy, 0, sy + len);
+        g.addColorStop(0, `rgba(150,84,44,${0.18 + rnd() * 0.26})`); g.addColorStop(1, 'rgba(150,84,44,0)');
+        x.fillStyle = g; x.fillRect(sx, sy, w, len);
+      }
+      for (let i = 0; i < 70; i++) { // 锈斑
+        x.fillStyle = `rgba(${128 + rnd() * 52 | 0},${74 + rnd() * 28 | 0},42,${0.10 + rnd() * 0.22})`;
+        x.beginPath(); x.ellipse(rnd() * 256, rnd() * 256, 3 + rnd() * 17, 2 + rnd() * 9, rnd() * 3, 0, 7); x.fill();
+      }
+      x.fillStyle = 'rgba(92,74,58,0.5)';
+      [42, 106, 170, 228].forEach(y => x.fillRect(0, y, 256, 2)); // 焊缝
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      return this._rustTex = tex;
+    };
+    if (id === 'taiping') { // 匾字：覆盖 GLB 空白 Plaque_Face，正反两面
+      const c = document.createElement('canvas'); c.width = 640; c.height = 192;
+      const x = c.getContext('2d');
+      x.fillStyle = '#232a33'; x.fillRect(0, 0, 640, 192);
+      x.strokeStyle = '#c9a24d'; x.lineWidth = 8; x.strokeRect(12, 12, 616, 168);
+      x.fillStyle = '#f2d488'; x.font = '900 118px KaiTi, "PingFang SC", serif';
+      x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('太 平 街', 320, 102);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+      const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 0.415), mat);
+      plaque.position.set(0, 2.33, 0.155); wrap.add(plaque);
+      const back = plaque.clone(); back.position.z = -0.155; back.rotation.y = Math.PI; wrap.add(back);
+    }
+    if (id === 'spot_oilfactory') { // 原 3 罐刷锈 + 南侧空地补 7 罐（共 10 座），合批 4 个 draw
+      model.traverse(o => {
+        if (!o.isMesh) return;
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        ms.forEach(m => { if (m && m.name === 'Oil_WhiteTank') { m.map = rustTex(); m.color.setHex(0xd8cec0); m.roughness = 0.82; m.needsUpdate = true; } });
+      });
+      const bodies = [], tops = [], bands = [], bases = [];
+      const tanks = [ // [x, z, r, h] wrap 局部，南为 +z，落在原厂区南侧空地
+        [-1.6, 3.6, 0.72, 2.2], [0.3, 4.3, 0.88, 2.5], [2.0, 3.7, 0.66, 1.9],
+        [-0.9, 6.6, 0.80, 2.3], [1.1, 6.9, 0.70, 2.0],
+        [-2.0, 8.6, 0.68, 1.9], [0.2, 9.3, 0.82, 2.4]
+      ];
+      tanks.forEach(([tx, tz, r, h]) => {
+        bodies.push(new THREE.CylinderGeometry(r, r, h, 20).translate(tx, h / 2 + 0.16, tz));
+        tops.push(new THREE.ConeGeometry(r * 1.01, 0.34, 20).translate(tx, h + 0.33, tz));
+        bands.push(new THREE.CylinderGeometry(r + 0.02, r + 0.02, 0.18, 20).translate(tx, h * 0.72 + 0.16, tz));
+        bases.push(new THREE.CylinderGeometry(r + 0.14, r + 0.18, 0.18, 20).translate(tx, 0.09, tz));
+      });
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.14, 8.6),
+        new THREE.MeshStandardMaterial({ color: 0xa9a294, roughness: 0.95 }));
+      pad.position.set(-0.1, 0.07, 6.2); pad.receiveShadow = true; wrap.add(pad);
+      const addBatch = (geos, mat) => {
+        const m = new THREE.Mesh(mergeGeometries(geos), mat);
+        m.castShadow = true; m.receiveShadow = true; wrap.add(m);
+      };
+      addBatch(bodies, new THREE.MeshStandardMaterial({ map: rustTex(), color: 0xd8cec0, roughness: 0.82, metalness: 0.08 }));
+      addBatch(tops, new THREE.MeshStandardMaterial({ color: 0xb3a48e, roughness: 0.85 }));
+      addBatch(bands, new THREE.MeshStandardMaterial({ color: 0x9c6a48, roughness: 0.8 }));
+      addBatch(bases, new THREE.MeshStandardMaterial({ color: 0x8f8a80, roughness: 0.95 }));
+      const pipe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 7.6),
+        new THREE.MeshStandardMaterial({ color: 0x6b5a4a, roughness: 0.7, metalness: 0.3 }));
+      pipe.position.set(-0.35, 2.05, 5.6); pipe.castShadow = true; wrap.add(pipe); // 罐顶连通管廊
+    }
+    if (id === 'xihu') { // 南北连廊：两翼低阁+柱廊，与主体拉长后的平面衔接
+      const wall = new THREE.MeshStandardMaterial({ color: 0xf2eadb, roughness: 0.8 });
+      const red = new THREE.MeshStandardMaterial({ color: 0x8f271d, roughness: 0.65 });
+      const roofM = new THREE.MeshStandardMaterial({ color: 0x5a4234, flatShading: true, roughness: 0.72 });
+      const stone = new THREE.MeshStandardMaterial({ color: 0xd6d2c9, roughness: 0.9 });
+      const winM = new THREE.MeshStandardMaterial({ color: 0x4a3a30, roughness: 0.6 });
+      const buckets = new Map(); // 按材质合批，两翼共 5 个 draw
+      const put = (mat, geo) => { if (!buckets.has(mat)) buckets.set(mat, []); buckets.get(mat).push(geo); };
+      [-1, 1].forEach(sgn => {
+        const cz = sgn * 2.62;
+        put(stone, new THREE.BoxGeometry(2.0, 0.3, 1.35).translate(0, 0.25, cz));
+        put(wall, new THREE.BoxGeometry(1.55, 0.85, 0.95).translate(0, 0.82, cz));
+        put(winM, new THREE.BoxGeometry(1.58, 0.34, 0.98).translate(0, 0.92, cz)); // 窗带
+        put(red, new THREE.BoxGeometry(1.72, 0.09, 1.12).translate(0, 0.48, cz)); // 栏杆带
+        const roofGeo = new THREE.ConeGeometry(1.45, 0.55, 4);
+        roofGeo.rotateY(Math.PI / 4); roofGeo.scale(1.05, 1, 0.72); roofGeo.translate(0, 1.52, cz);
+        put(roofM, roofGeo);
+        [[-0.85, -0.55], [0.85, -0.55], [-0.85, 0.55], [0.85, 0.55], [0, -0.55], [0, 0.55]].forEach(([px, pz]) =>
+          put(red, new THREE.CylinderGeometry(0.055, 0.055, 0.95, 6).translate(px, 0.82, cz + pz)));
+        put(roofM, new THREE.BoxGeometry(1.1, 0.1, 0.75).translate(0, 1.22, cz - sgn * 0.95)); // 连廊顶盖接主体
+      });
+      buckets.forEach((geos, mat) => {
+        const m = new THREE.Mesh(mergeGeometries(geos), mat);
+        m.castShadow = true; m.receiveShadow = true; wrap.add(m);
+      });
+    }
   }
 
   // 加载 100% 纯 1:1 线性 OpenStreetMap 1,604 栋建筑 + 屋顶机房退台 + 798 条平滑道路 + 17 处公园（Sydney Atlas 级）
@@ -1690,20 +1800,49 @@ export class ChangshaLowPolyWorld {
       this.scene.add(cone);
     });
 
-    // 朱红四柱重檐爱晚亭
+    // 【样板】爱晚亭：绿琉璃瓦重檐（非红顶）+ 朱红八柱（四角+四边中柱）+ 匾额，位置/尺度不变
     const pav = new THREE.Group();
     const pavFloor = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.4, 3.4), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
     pavFloor.position.y = 0.25; pav.add(pavFloor);
-    const colMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c });
-    [[-1.15, -1.15], [1.15, -1.15], [-1.15, 1.15], [1.15, 1.15]].forEach(([px, pz]) => {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 2.0, 6), colMat);
-      col.position.set(px, 1.4, pz); col.castShadow = true; pav.add(col);
-    });
-    const roof1 = new THREE.Mesh(new THREE.ConeGeometry(2.8, 1.1, 4), new THREE.MeshStandardMaterial({ color: 0xdc2626, flatShading: true }));
+    const colMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.6 });
+    const colGeos = [[-1.15, -1.15], [0, -1.15], [1.15, -1.15], [-1.15, 0], [1.15, 0], [-1.15, 1.15], [0, 1.15], [1.15, 1.15]]
+      .map(([px, pz]) => new THREE.CylinderGeometry(0.11, 0.13, 2.0, 8).translate(px, 1.4, pz));
+    const cols = new THREE.Mesh(mergeGeometries(colGeos), colMat); cols.castShadow = true; pav.add(cols);
+    const beamGeos = [[0, -1.15, 2.55, 0.14], [0, 1.15, 2.55, 0.14], [-1.15, 0, 0.14, 2.55], [1.15, 0, 0.14, 2.55]]
+      .map(([px, pz, w, d]) => new THREE.BoxGeometry(w, 0.18, d).translate(px, 2.32, pz));
+    pav.add(new THREE.Mesh(mergeGeometries(beamGeos),
+      new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.7 })));
+    const tileC = document.createElement('canvas'); tileC.width = tileC.height = 256; // 绿琉璃瓦垄程序化贴图
+    const tx2 = tileC.getContext('2d');
+    tx2.fillStyle = '#2a7a52'; tx2.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 256; i += 16) {
+      tx2.fillStyle = 'rgba(10,46,30,0.38)'; tx2.fillRect(i, 0, 4, 256);
+      tx2.fillStyle = 'rgba(190,255,220,0.18)'; tx2.fillRect(i + 6, 0, 3, 256);
+    }
+    for (let i = 0; i < 500; i++) { tx2.fillStyle = `rgba(8,40,26,${Math.random() * 0.16})`; tx2.fillRect(Math.random() * 256, Math.random() * 256, 3, 3); }
+    const tileTex = new THREE.CanvasTexture(tileC);
+    tileTex.colorSpace = THREE.SRGBColorSpace; tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping; tileTex.repeat.set(3, 1);
+    const roof1 = new THREE.Mesh(new THREE.ConeGeometry(2.8, 1.1, 4),
+      new THREE.MeshStandardMaterial({ map: tileTex, color: 0xbfe6d2, flatShading: true, roughness: 0.38, metalness: 0.06 }));
     roof1.rotation.y = Math.PI / 4; roof1.position.y = 2.75; roof1.castShadow = true;
-    const roof2 = new THREE.Mesh(new THREE.ConeGeometry(1.8, 0.9, 4), new THREE.MeshStandardMaterial({ color: 0x991b1b, flatShading: true }));
+    const roof2 = new THREE.Mesh(new THREE.ConeGeometry(1.8, 0.9, 4),
+      new THREE.MeshStandardMaterial({ map: tileTex, color: 0x9fd4ba, flatShading: true, roughness: 0.38, metalness: 0.06 }));
     roof2.rotation.y = Math.PI / 4; roof2.position.y = 3.55; roof2.castShadow = true;
-    pav.add(roof1, roof2);
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0x1f6b4a, roughness: 0.35 }));
+    finial.position.y = 4.08;
+    pav.add(roof1, roof2, finial);
+    const awC = document.createElement('canvas'); awC.width = 512; awC.height = 144;
+    const awx = awC.getContext('2d');
+    awx.fillStyle = '#3a2415'; awx.fillRect(0, 0, 512, 144);
+    awx.strokeStyle = '#c9a24d'; awx.lineWidth = 6; awx.strokeRect(9, 9, 494, 126);
+    awx.fillStyle = '#f2d488'; awx.font = '900 88px KaiTi, "PingFang SC", serif';
+    awx.textAlign = 'center'; awx.textBaseline = 'middle'; awx.fillText('爱 晚 亭', 256, 78);
+    const awTex = new THREE.CanvasTexture(awC); awTex.colorSpace = THREE.SRGBColorSpace;
+    const awMat = new THREE.MeshBasicMaterial({ map: awTex, side: THREE.DoubleSide });
+    const awSign = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.42), awMat);
+    awSign.position.set(0, 2.05, 1.24); pav.add(awSign);
+    const awSignE = awSign.clone(); awSignE.rotation.y = Math.PI / 2; awSignE.position.set(1.24, 2.05, 0); pav.add(awSignE);
     pav.position.set(yl.x, 0.1, yl.z);
     this.scene.add(pav);
     this.districtMeshes.yuelu = pav;
@@ -1958,12 +2097,22 @@ export class ChangshaLowPolyWorld {
     const tpGroup = new THREE.Group();
     const colMat = new THREE.MeshStandardMaterial({ color: 0x943c35, roughness: 0.65 });
     const slateRoofMat = new THREE.MeshStandardMaterial({ color: 0x566473, flatShading: true, roughness: 0.72 });
-    [-1.2, -0.45, 0.45, 1.2].forEach(cx => {
+    [-0.75, -0.28, 0.28, 0.75].forEach(cx => { // 【样板】兜底牌坊同步收窄
       const c = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.55, 6), colMat); c.position.set(cx, 0.88, 0); tpGroup.add(c);
     });
-    const archBeam = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.24, 0.28), colMat); archBeam.position.set(0, 1.66, 0);
-    const archTop = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.16, 0.42), slateRoofMat); archTop.position.set(0, 1.86, 0);
+    const archBeam = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.24, 0.28), colMat); archBeam.position.set(0, 1.66, 0);
+    const archTop = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 0.42), slateRoofMat); archTop.position.set(0, 1.86, 0);
     tpGroup.add(archBeam, archTop);
+    const tpC = document.createElement('canvas'); tpC.width = 640; tpC.height = 192;
+    const tpx = tpC.getContext('2d');
+    tpx.fillStyle = '#232a33'; tpx.fillRect(0, 0, 640, 192);
+    tpx.strokeStyle = '#c9a24d'; tpx.lineWidth = 8; tpx.strokeRect(12, 12, 616, 168);
+    tpx.fillStyle = '#f2d488'; tpx.font = '900 118px KaiTi, "PingFang SC", serif';
+    tpx.textAlign = 'center'; tpx.textBaseline = 'middle'; tpx.fillText('太 平 街', 320, 102);
+    const tpTex = new THREE.CanvasTexture(tpC); tpTex.colorSpace = THREE.SRGBColorSpace;
+    const tpSign = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 0.375),
+      new THREE.MeshBasicMaterial({ map: tpTex, side: THREE.DoubleSide }));
+    tpSign.position.set(0, 1.32, 0.16); tpGroup.add(tpSign);
     tpGroup.position.set(pTp.x, 0, pTp.z);
     this.scene.add(tpGroup);
     this.districtMeshes.taiping = tpGroup;
@@ -2044,8 +2193,8 @@ export class ChangshaLowPolyWorld {
       const rf = new THREE.Mesh(new THREE.ConeGeometry(s * 0.98, 0.46, 4), dfRoof); rf.rotation.y = Math.PI / 4; rf.position.y = 1.24 + lv * 0.92;
       dfGroup.add(body, rail, rf);
     });
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.09, 0.55, 8), dfGold); spire.position.y = 4.45;
-    dfGroup.add(spire);
+    // 【样板】兜底模型同步删虚构宝顶尖塔、南北拉长平面
+    dfGroup.scale.z = 1.25;
     dfGroup.position.set(pDf.x, 0, pDf.z);
     this.scene.add(dfGroup);
     this.districtMeshes.xihu = dfGroup;
@@ -2096,9 +2245,11 @@ export class ChangshaLowPolyWorld {
     // ① 长沙油脂厂 · 1936（真实尺度哑光纯白工业储油罐群 + 钢连廊 + 红砖厂房）
     const poil = gpsToWorld(REAL_GPS.spot_oilfactory.lat, REAL_GPS.spot_oilfactory.lng);
     const oil = new THREE.Group();
-    const tankMat = new THREE.MeshStandardMaterial({ color: 0xf4f3ef, roughness: 0.38, metalness: 0.12 });
-    const bandMat = new THREE.MeshStandardMaterial({ color: 0xc46d4c, roughness: 0.65 });
-    [[-1.1, -0.6, 0.82, 2.3], [0.4, -0.6, 0.68, 1.9], [-0.35, 0.8, 0.58, 1.5]].forEach(([tx, tz, r, h]) => {
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0xcfc2b2, roughness: 0.82, metalness: 0.08 }); // 【样板】锈迹罐壁（GLB 路径用锈迹贴图）
+    const bandMat = new THREE.MeshStandardMaterial({ color: 0xa85a36, roughness: 0.8 });
+    [[-1.1, -0.6, 0.82, 2.3], [0.4, -0.6, 0.68, 1.9], [-0.35, 0.8, 0.58, 1.5],
+     [-1.6, 3.6, 0.72, 2.2], [0.3, 4.3, 0.88, 2.5], [2.0, 3.7, 0.66, 1.9], [-0.9, 6.6, 0.8, 2.3],
+     [1.1, 6.9, 0.7, 2.0], [-2.0, 8.6, 0.68, 1.9], [0.2, 9.3, 0.82, 2.4]].forEach(([tx, tz, r, h]) => {
       const tank = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 18), tankMat);
       tank.position.set(tx, h / 2 + 0.12, tz);
       const band = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.02, r + 0.02, 0.16, 18), bandMat);
@@ -3746,7 +3897,7 @@ export class ChangshaLowPolyWorld {
     const wheel = batch(tire, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74 }));
     const colors = [0xc89b40,0xbfc4c6,0x21272d,0xe8e7e1,0x626970,0x733d39];
     colors.forEach((color, i) => {
-      const dir = i % 2 ? -1 : 1, lane = dir * 0.24, speed = [5.2,3.9,6,5.4,4.6,5.8][i];
+      const dir = i % 2 ? -1 : 1, lane = dir * 0.195, speed = [5.2,3.9,6,5.4,4.6,5.8][i]; // 【样板】车道随车宽收拢
       const g = new THREE.Group(), shell = [], windows = [], lights = [], wheels = [];
       const suv = i === 1 || i === 4, length = suv ? 1.94 : 1.82, roof = suv ? 0.69 : 0.61;
       part(shell, color, 0,0.265,0, length,0.296,0.746, (x,y,z) => [x,y,z*(y>0 ? 0.96 : 1)]);
@@ -3769,6 +3920,7 @@ export class ChangshaLowPolyWorld {
         }
       }
       g.add(batch(shell,paint,true), batch(windows,glass), batch(lights,lamps));
+      g.scale.set(0.52, 0.62, 0.52); // 【样板】车身 1.82→0.95 单位长（约45m→约24m），高保留 0.62 防看不见
       g.position.set(-62 + i*16, 0.14, -7.6 + lane);
       this.scene.add(g);
       this.cars.push({ mesh:g, dir, lane, baseSpeed:speed, phase:i*1.7, wheels, curSpeed:speed });
@@ -4346,9 +4498,9 @@ export class ChangshaLowPolyWorld {
         }
       }
       const cruise = c.baseSpeed*(0.87 + 0.16*Math.sin(t*0.32+c.phase));
-      const target = Math.min(cruise, Math.max(0,(gap-3.1)*0.89));
+      const target = Math.min(cruise, Math.max(0,(gap-1.7)*0.89)); // 【样板】车长减半，跟车净距同步收
       c.curSpeed += THREE.MathUtils.clamp(target-c.curSpeed,-dt*3.6,dt*1.8);
-      c.step = Math.min(c.curSpeed*dt, Math.max(0,gap-2.5));
+      c.step = Math.min(c.curSpeed*dt, Math.max(0,gap-1.35));
     }
     for (const c of this.cars) {
       const x = (c.mesh.position.x + 74 + c.dir*c.step + 116) % 116 - 74;
@@ -4360,7 +4512,7 @@ export class ChangshaLowPolyWorld {
       const pitch = 0.104*(smoothstep(x,-74,-73)-smoothstep(x,-67,-66)-smoothstep(x,-20,-19)+smoothstep(x,-13,-12));
       const bank = 0.009*(Math.max(0,1-Math.abs(x+66))-Math.max(0,1-Math.abs(x+20)));
       c.mesh.rotation.set(bank*c.dir, (c.dir < 0 ? Math.PI : 0)-yaw, pitch*c.dir, 'YZX');
-      for (const wh of c.wheels) wh.rotation.z -= c.step/0.14;
+      for (const wh of c.wheels) wh.rotation.z -= c.step/0.075; // 【样板】轮径随车身缩放
     }
     for (const b of this.boats) {
       const p = b.mesh.position;
