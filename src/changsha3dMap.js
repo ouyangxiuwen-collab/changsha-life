@@ -66,6 +66,8 @@ export function shoreX(z) {
   return SHORE_TABLE[SHORE_TABLE.length - 1][1];
 }
 
+const westEdgeX = z => -68 + Math.sin(z * 0.045) * 1.6 + Math.sin(z * 0.013 + 1.2) * 1.1;
+
 // 橘子洲中心线（按 OSM 岛上路网/建筑拟合：北段 x≈-54、南段渐西至 x≈-60；旧版岛心 x=-44.7 偏东约14单位/350米贴东岸）
 export function isleCenterX(z) { return -54.8 - 0.048 * Math.max(-20, z); }
 
@@ -1168,6 +1170,19 @@ export class ChangshaLowPolyWorld {
         ];
         const pxPerUnit = TEX_RES / MAP_SIZE;
 
+        // 与 buildTerrainAndWater 的两岸逐点同采样；路网平面 y=.115，陆顶 .10，水面 -.40。
+        // 河西底色先于公园/道路烘焙，不再用 x=-68 的矩形覆盖道路或伸入西汊。
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(...toPx(-124, -75));
+        for (let z = -75; z <= 95; z += 5) ctx.lineTo(...toPx(westEdgeX(z), z));
+        ctx.lineTo(...toPx(-124, 95)); ctx.closePath();
+        ctx.fillStyle = '#5d7050'; ctx.fill();
+        ctx.moveTo(...toPx(96, 88));
+        for (let z = 88; z >= -68; z -= 4) ctx.lineTo(...toPx(shoreX(z), z));
+        ctx.lineTo(...toPx(96, -68)); ctx.closePath();
+        ctx.clip();
+
         // 3a. 17 处真实城市公园绿地（基底绿 + 植被斑驳颗粒，像航拍里的树冠肌理）
         for (const pts of (osm.parks || [])) {
           if (!pts || pts.length < 3) continue;
@@ -1213,10 +1228,78 @@ export class ChangshaLowPolyWorld {
           ctx.lineTo(last[0], last[1]);
         };
 
-        // 地表梳理（20261219e）：OSM 双向分幅道路有两条中心线，旧版每条都按整条路宽描边，
-        // 蔡锷路/黄兴中路/解放西因此宽出 2 倍多。把这三条走廊的双线向走廊中轴收拢并收窄单线，
-        // 总宽回到真实量级（黄兴中路≈26m、解放西≈28m、蔡锷路≈18m）；五一大道双线间距小、总宽达标，不动。
-        const normRoads = (osm.roads || []).map(r => {
+        // 20261220b atlas 无路名。下标仅供定位，核对首尾节点后才合并，绝不修改 osm。
+        const roads = osm.roads || [];
+        const matches = (i, start, end) => {
+          const p = roads[i]?.p;
+          return p?.length >= 2 && String(p[0]) === start && String(p[p.length - 1]) === end;
+        };
+        const edits = new Map();
+        // 1u = 25m。指定的是含边线的铺装全宽，抵消首层主路 1.10 / 小路 .68 的倍率。
+        const oldMeters = { taiping: 15, chaozong: 10, pozi: 20, huangxing: 24 };
+        const isMain = (r) => r.c === 'trunk' || r.c === 'primary' || r.c === 'secondary';
+        const outerScale = r => isMain(r) ? 1.10 : 0.68;
+        const paved = (i, metres, p) => edits.set(i, { ...roads[i], p, w: metres / 25 / outerScale(roads[i]) });
+
+        // 太平街原南口与 9 共点，但解放西绘制时 z 被压向 10.65；只把末点接到变换后的节点。
+        const jiefangZ = z => 10.65 + (z - 10.65) * 0.35;
+        if (matches(261, '-17.63,-6.76', '-18.35,8.76')) {
+          const p = roads[261].p.slice(), [x, z] = p.pop();
+          paved(261, oldMeters.taiping, [...p, [x, jiefangZ(z)]]);
+          // 南侧双幅及转角支路仍以旧口为界；裁掉越过新路口的桩头，避免与北侧步行段并行叠画。
+          if (matches(335, '-18.77,8.76', '-17.94,24.28') && matches(498, '-17.63,24.28', '-18.46,8.76')) {
+            for (const i of [335, 498]) {
+              const r = roads[i], q = r.p.filter(pt => pt[1] > jiefangZ(z));
+              const node = i === 335 ? r.p[1] : r.p[r.p.length - 2];
+              const end = [node[0], jiefangZ(node[1])];
+              edits.set(i, { ...r, p: i === 335 ? [end, ...q] : [...q, end] });
+            }
+            for (const i of [666, 667]) {
+              const r = roads[i];
+              if (r?.c === 'secondary_link' && r.p.every(([u, v]) => u >= -19.59 && u <= -17.94 && v >= z && v <= 9.92)) {
+                edits.set(i, { ...r, p: r.p.map(([u, v]) => [u, jiefangZ(v)]) });
+              }
+            }
+          }
+        }
+        // 潮宗街西口已有住宅级连接段 541，末点是 320 的路口；同宽连续铺装，保留中间路口。
+        if (matches(141, '-2.99,-39.69', '-18.35,-42.1') && matches(541, '-18.35,-42.1', '-20.62,-42.4')) {
+          for (const i of [141, 541]) paved(i, oldMeters.chaozong, roads[i].p);
+        }
+        // 坡子街双幅 19/232 至黄兴街口 42/236，按同一 x 插值取中线，避免两次描边叠宽。
+        if (matches(19, '-28.46,24.17', '-2.27,24.49') && matches(232, '-2.17,24.17', '-28.56,23.64') &&
+            matches(42, '-2.27,24.49', '2.27,24.59') && matches(236, '2.27,24.28', '-2.17,24.17')) {
+          const south = roads[19].p.concat(roads[42].p.slice(1));
+          const north = roads[236].p.concat(roads[232].p.slice(1)).reverse();
+          const mid = south.map(([x, z]) => {
+            const j = north.findIndex(q => q[0] >= x);
+            const [a, b] = north[j - 1], [c, d] = north[j];
+            return [x, (z + b + (d - b) * (x - a) / (c - a)) / 2];
+          });
+          paved(19, oldMeters.pozi, mid);
+          for (const i of [232, 42, 236]) edits.set(i, null);
+        }
+        // 湘江中路：保留西幅连续链；东幅 203→525→688→189→526 仅 526 南尾不重叠。
+        const chain = ids => ids.reduce((p, i) => {
+          const q = roads[i]?.p;
+          if (!p || !q?.length || (p.length && String(p[p.length - 1]) !== String(q[0]))) return null;
+          return p.concat(q.slice(p.length ? 1 : 0));
+        }, []);
+        const west = chain([14, 687, 10, 734, 733]);
+        const east = chain([526, 189, 688, 525, 203]);
+        if (west && east && matches(10, '-29.28,-2.01', '-30.73,62.3') && matches(526, '-39.89,129.85', '-27.74,39.38')) {
+          const lastZ = west[west.length - 1][1];
+          edits.set(10, { ...roads[10], p: west.concat(roads[526].p.filter(q => q[1] > lastZ).reverse()) });
+          for (const i of [14, 687, 734, 733, 203, 525, 688, 189, 526]) edits.set(i, null);
+        }
+        // 蔡锷路：只对原走廊内的纵向分段拉直。共享路口及首尾为硬锚，不再逐段横移。
+        const nodes = new Set(), junctions = new Set();
+        for (const road of roads) for (const key of new Set((road.p || []).map(String))) {
+          if (nodes.has(key)) junctions.add(key);
+          nodes.add(key);
+        }
+        const normRoads = roads.map((r, i) => {
+          if (edits.has(i)) return edits.get(i);
           if (!r.p || r.p.length < 2) return r;
           const xs = r.p.map(q => q[0]), zs = r.p.map(q => q[1]);
           const mx = xs.reduce((a, b) => a + b, 0) / xs.length, mz = zs.reduce((a, b) => a + b, 0) / zs.length;
@@ -1225,13 +1308,14 @@ export class ChangshaLowPolyWorld {
             return { ...r, w: r.w * 0.48, p: r.p.map(([x, z]) => [-0.3 + (x + 0.3) * 0.4, z]) }; // 黄兴中路
           }
           if (r.c === 'secondary' && dx > dz * 2 && mz > 7.6 && mz < 13.6 && mx > -32 && mx < 26) {
-            return { ...r, w: r.w * 0.5, p: r.p.map(([x, z]) => [x, 10.65 + (z - 10.65) * 0.35]) }; // 解放西
+            return { ...r, w: r.w * 0.5, p: r.p.map(([x, z]) => [x, jiefangZ(z)]) }; // 解放西
           }
           if ((r.c === 'residential' || r.c === 'tertiary') && dz > dx * 1.6 && mx > 26.6 && mx < 29.4) {
-            return { ...r, w: r.w * 0.75, p: r.p.map(([x, z]) => [28.0 + (x - 28.0) * 0.4, z]) }; // 蔡锷路
+            const p = r.p.filter((q, j) => !j || j === r.p.length - 1 || junctions.has(String(q)));
+            return { ...r, p, w: r.w * 0.75, anchored: true };
           }
           return r;
-        });
+        }).filter(Boolean);
         // 地面分区（道路之下）：核心商圈石板广场 / 老街暖石板 / 临江绿带，先分区再画路，消除整片同色地表
         const zonePoly = (pts, fill) => {
           ctx.beginPath();
@@ -1257,13 +1341,14 @@ export class ChangshaLowPolyWorld {
             if (totalLen < 1.0 && !isMain(r)) continue;
             ctx.lineWidth = Math.max(dash ? 0.65 : 1.5, (r.w || 0.9) * (typeof widthScale === 'function' ? widthScale(r) : widthScale) * pxPerUnit);
             ctx.beginPath();
-            traceSmoothRoad(r.p);
+            if (r.anchored) { // 贝塞尔控制点不一定过路口；直段共用 round join 和同一套边线。
+              r.p.forEach(([x, z], j) => j ? ctx.lineTo(...toPx(x, z)) : ctx.moveTo(...toPx(x, z)));
+            } else traceSmoothRoad(r.p);
             ctx.stroke();
           }
           ctx.setLineDash([]);
         };
 
-        const isMain = (r) => r.c === 'trunk' || r.c === 'primary' || r.c === 'secondary';
         const isPrimary = (r) => r.c === 'trunk' || r.c === 'primary';
         // 小块重复图案仅参与一次 Canvas 烘焙，不新增 GPU 贴图。
         let roadSeed = 1931;
@@ -1285,7 +1370,7 @@ export class ChangshaLowPolyWorld {
           }
           return ctx.createPattern(tile, 'repeat');
         };
-        strokeRoads(() => true, r => isMain(r) ? 1.10 : 0.68, surface('#ada89c', true));
+        strokeRoads(() => true, outerScale, surface('#ada89c', true));
         strokeRoads(isMain, 1.01, '#c2bbaa');
         strokeRoads(isMain, 0.98, '#393c3e');
         strokeRoads(r => !isMain(r), 0.55, surface('#777775'));
@@ -1327,7 +1412,7 @@ export class ChangshaLowPolyWorld {
         // 宽约 0.96 单位（24m）铺石板面 + 中轴嵌线 + 横缝，z 10.8（解放西口）至 45.5。
         {
           const hxAxis = [[0.18, 10.8], [0.15, 20], [0.05, 30], [-0.08, 40], [-0.12, 45.5]];
-          const hxHalf = 0.48;
+          const hxHalf = oldMeters.huangxing / 25 / 2;
           ctx.beginPath();
           hxAxis.forEach(([x, z], i) => { const [px, py] = toPx(x - hxHalf, z); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
           [...hxAxis].reverse().forEach(([x, z]) => { const [px, py] = toPx(x + hxHalf, z); ctx.lineTo(px, py); });
@@ -1366,30 +1451,7 @@ export class ChangshaLowPolyWorld {
           }
         }
 
-        // 河西远景：x<-68 只保留桥西引道，其余路网线框涂回岳麓山绿地肌理（建筑本体仍正常建起）
-        {
-          const [wxPx] = toPx(-68, 0);
-          const [, bz0] = toPx(0, -12.5), [, bz1] = toPx(0, -2.5);
-          ctx.fillStyle = '#5d7050';
-          ctx.fillRect(0, 0, wxPx, bz0);
-          ctx.fillRect(0, bz1, wxPx, TEX_RES - bz1);
-          for (let i = 0; i < 2600; i++) {
-            const gx = Math.random() * wxPx, gy = Math.random() * TEX_RES;
-            if (gy > bz0 && gy < bz1) continue;
-            ctx.fillStyle = Math.random() > 0.45 ? 'rgba(34,56,30,0.40)' : 'rgba(112,148,86,0.36)';
-            ctx.beginPath(); ctx.arc(gx, gy, 2.4 + Math.random() * 4.6, 0, 7); ctx.fill();
-          }
-        }
-        { // 桥北江面不画路网（OSM 河道/洲北道路线框曾浮在水面）
-          const [rx0, ry0] = toPx(-68, -90), [rx1, ry1] = toPx(-40, -13);
-          ctx.globalCompositeOperation = 'destination-out';
-          ctx.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
-          // 桥下灰带擦除（20261219e）：桥面已收窄至真实约20m量级，OSM 双中心线在水面/洲上
-          // 画出的宽灰带必须擦掉，只留桥体本身；擦除范围限水面与洲体段，东岸引道与湘江中路保留。
-          const [bx0, by0] = toPx(-66, -11.2), [bx1, by1] = toPx(-30, -4.2);
-          ctx.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
-          ctx.globalCompositeOperation = 'source-over';
-        }
+        ctx.restore(); // 结束两岸裁剪，江心洲使用自身地表和环岛路
         const roadTex = new THREE.CanvasTexture(rc);
         roadTex.colorSpace = THREE.SRGBColorSpace;
         roadTex.generateMipmaps = true;
@@ -1773,7 +1835,6 @@ export class ChangshaLowPolyWorld {
 
     // 西岸：河西岳麓山陆地
     const westShape = new THREE.Shape(); // 西岸东缘弯曲（旧版直边盒体），与橘子洲西缘留西汊水道
-    const westEdgeX = z => -68 + Math.sin(z * 0.045) * 1.6 + Math.sin(z * 0.013 + 1.2) * 1.1;
     westShape.moveTo(westEdgeX(-75), 75);
     for (let z = -70; z <= 95; z += 5) westShape.lineTo(westEdgeX(z), -z);
     westShape.lineTo(-124, -95); westShape.lineTo(-124, 75); westShape.closePath();
@@ -1879,20 +1940,19 @@ export class ChangshaLowPolyWorld {
     island.scale.set(1.35, 1, 1.914); // 岛宽≈11.3（约280米）、南北≈134
     island.position.set(0, -0.42, ISLE_CZ); island.receiveShadow = true;
     this.scene.add(island);
-    // 岛上草坪分区 + 中央步道（分段贴中心线，消除大面积空白绿带；合批为少量盒体）
-    const lawnCols = [0x55804a, 0x4a7440, 0x5d8a4e, 0x527a44];
-    for (let i = 0, z = -18; z <= 86; z += 8, i++) {
-      const taper = Math.min(1, (z + 26) / 22, (112 - z) / 30);
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(9.6 * taper, 0.07, 7.7),
-        new THREE.MeshStandardMaterial({ color: lawnCols[i % 4], roughness: 0.95 }));
-      strip.position.set(isleCenterX(z + 4), 0.44, z + 4);
-      strip.rotation.y = Math.atan2(isleCenterX(z + 8) - isleCenterX(z), 8);
-      strip.receiveShadow = true;
-      this.scene.add(strip);
+    // 洲顶 -.42+.72+.12=.42。草坪沿环岛路内缘整片铺至 .435，低于路顶 .45 和步道 .515，
+    // 不再用宽矩形跨过环岛路、伸出洲尖；复用相同的弯曲与缩放，保留水道。
+    const lawnGeo = new THREE.ShapeGeometry(mkIsleShape(0.80));
+    lawnGeo.rotateX(-Math.PI / 2);
+    const lawn = new THREE.Mesh(bendIsle(lawnGeo), new THREE.MeshStandardMaterial({ color: 0x55804a, roughness: 0.95 }));
+    lawn.scale.copy(island.scale);
+    lawn.position.set(0, 0.435, ISLE_CZ); lawn.receiveShadow = true;
+    this.scene.add(lawn);
+    for (let z = -18; z <= 86; z += 8) {
       const path = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.09, 7.9),
         new THREE.MeshStandardMaterial({ color: 0xb8b2a2, roughness: 0.95 }));
       path.position.set(isleCenterX(z + 4), 0.47, z + 4);
-      path.rotation.y = strip.rotation.y;
+      path.rotation.y = Math.atan2(isleCenterX(z + 8) - isleCenterX(z), 8);
       path.receiveShadow = true;
       this.scene.add(path);
     }
