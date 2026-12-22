@@ -268,16 +268,22 @@ export class ChangshaLowPolyWorld {
     { const probe = document.createElement('canvas').getContext('webgl2');
       const dbg = probe && probe.getExtension('WEBGL_debug_renderer_info');
       const rn = dbg ? String(probe.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-      this._softwareGL = /swiftshader|llvmpipe|software/i.test(rn); }
-    const weakDevice = this.isMobile && ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 2);
+      this._softwareGL = /swiftshader|llvmpipe|software/i.test(rn);
+      this._webgl2 = !!probe; }
+    // 20261222a 手机流畅优先：多数手机先以流畅档进城（进城不卡），帧率富余再自动升回精细档
+    const weakDevice = this.isMobile && ((navigator.hardwareConcurrency || 8) <= 6 || (navigator.deviceMemory || 8) <= 4 || (window.devicePixelRatio || 1) >= 2.6);
     this._quality = weakDevice ? 1 : 0; // 0 精细基线 / 1 流畅 / 2 省电，运行时按帧率自动升降
     this._qualityChangedAt = performance.now();
     this._fpsFrames = 0; this._fpsTime = 0; this._lastFrameAt = 0;
-    this.renderer = new THREE.WebGLRenderer({ antialias: !this._softwareGL, powerPreference: 'high-performance', stencil: false });
+    // 有后处理离屏通道时默认帧缓冲的抗锯齿纯属浪费填充率，关掉
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this._softwareGL && !this._webgl2, powerPreference: 'high-performance', stencil: false });
     if (this._softwareGL) this.renderer.setPixelRatio(0.85); else this._applyPixelRatio(w, h);
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = !this._softwareGL;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false; // 阴影隔帧刷新（animate 内按档位触发），静态城景不每帧重绘投影
+    this.renderer.shadowMap.needsUpdate = true;
+    this._shadowFrame = 0; this._shadowForce = true;
     this.container.appendChild(this.renderer.domElement);
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -299,7 +305,7 @@ export class ChangshaLowPolyWorld {
     this.sun = new THREE.DirectionalLight(0xfff6ea, 3.0);
     this.sun.castShadow = true;
     // 2048×2048 阴影贴图（流畅档 1024），阴影相机跟随镜头焦点并做纹素对齐，旋转不闪烁
-    const shadowSize = this._quality >= 1 ? 1024 : (this.isMobile ? 1536 : 2048);
+    const shadowSize = this.isMobile ? (this._quality >= 1 ? 768 : 1024) : (this._quality >= 1 ? 1024 : 2048);
     this.sun.shadow.mapSize.set(shadowSize, shadowSize);
     this.sun.shadow.camera.near = 30;
     this.sun.shadow.camera.far = 230;
@@ -326,10 +332,17 @@ export class ChangshaLowPolyWorld {
   }
 
   _applyPixelRatio(w, h) {
-    // 清晰度优先：DPR 上限 2，同时限制总像素防手机过热掉帧；降档时收紧像素预算
+    // 20261222a：手机填充率是卡顿主因，DPR 与总像素预算按档收紧（桌面不变）
     const q = this._quality || 0;
-    const dpr = Math.min(window.devicePixelRatio || 1, q === 2 ? 1.15 : q === 1 ? 1.4 : (this.isMobile ? 1.75 : 2));
-    const cap = (this.isMobile ? 2000000 : 4200000) * (q === 2 ? 0.40 : q === 1 ? 0.60 : 1);
+    if (this.isMobile) {
+      const dprCap = q === 2 ? 1.0 : q === 1 ? 1.25 : 1.5;
+      const cap = q === 2 ? 550000 : q === 1 ? 850000 : 1350000;
+      const scale = Math.sqrt(cap / Math.max(1, w * h));
+      this.renderer.setPixelRatio(Math.max(0.75, Math.min(window.devicePixelRatio || 1, dprCap, scale)));
+      return;
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, q === 2 ? 1.15 : q === 1 ? 1.4 : 2);
+    const cap = 4200000 * (q === 2 ? 0.40 : q === 1 ? 0.60 : 1);
     const scale = Math.sqrt(cap / Math.max(1, w * h));
     this.renderer.setPixelRatio(Math.max(1, Math.min(dpr, scale)));
   }
@@ -340,13 +353,18 @@ export class ChangshaLowPolyWorld {
     if (tier === this._quality || this._softwareGL) return;
     this._quality = tier;
     this._qualityChangedAt = performance.now();
-    const shadowSize = tier >= 2 ? 768 : tier >= 1 ? 1024 : (this.isMobile ? 1536 : 2048);
+    const shadowSize = this.isMobile ? (tier >= 2 ? 512 : tier >= 1 ? 768 : 1024)
+      : (tier >= 2 ? 768 : tier >= 1 ? 1024 : 2048);
     if (this.sun && this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);
       if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     }
     if (this.sun) this.sun.castShadow = tier < 2; // 省电档关阴影投影
-    if (this.post) this.post.uniforms.grainAmt.value = tier >= 2 ? 0 : 0.0035;
+    this._shadowForce = true;
+    if (this.post) {
+      this.post.uniforms.grainAmt.value = tier >= 2 ? 0 : 0.0035;
+      this._rebuildPostRT(); // 降档必须真降 MSAA/RT 格式，否则填充率纹丝不动
+    }
     this.resize();
     if (this.callbacks.onQuality) { try { this.callbacks.onQuality(tier); } catch {} }
   }
@@ -355,12 +373,43 @@ export class ChangshaLowPolyWorld {
     if (this._softwareGL || document.hidden) { this._lastFrameAt = now; return; }
     if (this._lastFrameAt) { this._fpsTime += now - this._lastFrameAt; this._fpsFrames++; }
     this._lastFrameAt = now;
-    if (this._fpsFrames < 90) return; // 约每 2 秒评估一次
+    if (this._fpsFrames < 45 && this._fpsTime < 1200) return; // 约每 1 秒评估一次，卡了马上降
     const fps = this._fpsFrames * 1000 / Math.max(1, this._fpsTime);
     this._fpsFrames = 0; this._fpsTime = 0;
-    if (now - this._qualityChangedAt < 5000) return; // 加载期抖动不触发降档
-    if (fps < 32 && this._quality < 2) this.applyQuality(this._quality + 1);
-    else if (fps > 57 && this._quality > 0 && now - this._qualityChangedAt > 14000) this.applyQuality(this._quality - 1);
+    if (now - this._qualityChangedAt < 2500) return; // 加载期抖动不触发降档
+    const dropAt = this.isMobile ? 45 : 32;
+    if (fps < 24 && this._quality < 2) this.applyQuality(2); // 极卡直接省电档，不逐级熬
+    else if (fps < dropAt && this._quality < 2) this.applyQuality(this._quality + 1);
+    else if (fps > 58 && this._quality > 0 && now - this._qualityChangedAt > 12000) this.applyQuality(this._quality - 1);
+  }
+
+  // 后处理 RT 参数随档位：手机一律 8bit（HalfFloat 解析带宽翻倍），流畅/省电档关 MSAA
+  _postRTParams() {
+    const q = this._quality || 0;
+    return {
+      type: this.isMobile ? THREE.UnsignedByteType : THREE.HalfFloatType,
+      samples: this.isMobile ? (q >= 1 ? 0 : 2) : 4
+    };
+  }
+  _makePostRT(w, h) {
+    const pr = this.renderer.getPixelRatio();
+    const depthTexture = new THREE.DepthTexture(Math.floor(w * pr), Math.floor(h * pr));
+    const { type, samples } = this._postRTParams();
+    return new THREE.WebGLRenderTarget(Math.floor(w * pr), Math.floor(h * pr), {
+      type, samples, depthTexture, depthBuffer: true, stencilBuffer: false
+    });
+  }
+  _rebuildPostRT() {
+    if (!this.post) return;
+    const { type, samples } = this._postRTParams();
+    if (this.post.rt.texture.type === type && this.post.rt.samples === samples) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const old = this.post.rt;
+    this.post.rt = this._makePostRT(w, h);
+    this.post.uniforms.tDiffuse.value = this.post.rt.texture;
+    this.post.uniforms.tDepth.value = this.post.rt.depthTexture;
+    old.depthTexture?.dispose(); old.dispose();
   }
 
   // 多通道渲染：4× MSAA 离屏渲染（含深度）→ 自定义合成 Shader
@@ -378,14 +427,8 @@ export class ChangshaLowPolyWorld {
     }
     this.renderer.toneMapping = THREE.NoToneMapping; // 调色统一在合成通道做，避免双重映射
     const pr = this.renderer.getPixelRatio();
-    const depthTexture = new THREE.DepthTexture(Math.floor(w * pr), Math.floor(h * pr));
-    const rt = new THREE.WebGLRenderTarget(Math.floor(w * pr), Math.floor(h * pr), {
-      type: (this.isMobile && (this._quality || 0) >= 1) ? THREE.UnsignedByteType : THREE.HalfFloatType,
-      samples: this.isMobile ? ((this._quality || 0) >= 1 ? 0 : 2) : 4,
-      depthTexture,
-      depthBuffer: true,
-      stencilBuffer: false
-    });
+    const rt = this._makePostRT(w, h);
+    const depthTexture = rt.depthTexture;
     const uniforms = {
       tDiffuse: { value: rt.texture },
       tDepth: { value: depthTexture },
@@ -457,12 +500,15 @@ export class ChangshaLowPolyWorld {
     }
     const texel = (2 * this._shadowD) / (this.sun.shadow.mapSize.x || 2048);
     const eye = this._camOffsetVec.copy(this.camTarget).addScaledVector(this.sunDir, 120);
-    const m = new THREE.Matrix4().lookAt(eye, this.camTarget, new THREE.Vector3(0, 1, 0));
-    const e = m.elements;
-    const xAxis = new THREE.Vector3(e[0], e[1], e[2]);
-    const yAxis = new THREE.Vector3(e[4], e[5], e[6]);
+    const T = this._shadowTmp || (this._shadowTmp = {
+      m: new THREE.Matrix4(), up: new THREE.Vector3(0, 1, 0),
+      x: new THREE.Vector3(), y: new THREE.Vector3(), snapped: new THREE.Vector3()
+    });
+    const e = T.m.lookAt(eye, this.camTarget, T.up).elements;
+    const xAxis = T.x.set(e[0], e[1], e[2]);
+    const yAxis = T.y.set(e[4], e[5], e[6]);
     const px = this.camTarget.dot(xAxis), py = this.camTarget.dot(yAxis);
-    const snapped = this.camTarget.clone()
+    const snapped = T.snapped.copy(this.camTarget)
       .addScaledVector(xAxis, Math.round(px / texel) * texel - px)
       .addScaledVector(yAxis, Math.round(py / texel) * texel - py);
     this.sun.position.copy(snapped).addScaledVector(this.sunDir, 120);
@@ -533,8 +579,8 @@ export class ChangshaLowPolyWorld {
               ms2.forEach(m => { if (m && m.emissive) { m.emissive.setHex(0xff9a3d); m.emissiveIntensity = (this._lightMode === 'sunset' || this._lightMode === 'twilight') ? 0.85 : 0; (this.dufuGlowMats = this.dufuGlowMats || []).push(m); } });
             }
             const mats = Array.isArray(c.material) ? c.material : [c.material];
-            mats.forEach(m => { if (m && 'envMapIntensity' in m) { m.envMapIntensity = 1.0; m.needsUpdate = true; }
-              if (m && m.map) { m.map.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); m.map.needsUpdate = true; } });
+            mats.forEach(m => { if (m && 'envMapIntensity' in m) m.envMapIntensity = 1.0;
+              if (m && m.map) m.map.anisotropy = Math.min(this.isMobile ? 2 : 8, this.renderer.capabilities.getMaxAnisotropy()); });
           } });
           const oldGroup = this.districtMeshes[id];
           if (oldGroup) {
@@ -1539,10 +1585,13 @@ export class ChangshaLowPolyWorld {
   }
 
   updateWeatherFx(dt, t) {
+    const fxRatio = !this.isMobile ? 1 : (this._quality >= 2 ? 0.35 : this._quality >= 1 ? 0.55 : 1);
     if (this._weather === 'rain' && this._rainFx) {
+      const rainN = Math.floor(this._rainSeed.length * fxRatio);
+      this._rainFx.geometry.setDrawRange(0, rainN * 2);
       const a = this._rainFx.geometry.attributes.position.array;
       const cx = this.camTarget.x, cz = this.camTarget.z;
-      for (let i = 0; i < this._rainSeed.length; i++) {
+      for (let i = 0; i < rainN; i++) {
         const s = this._rainSeed[i];
         s[1] -= dt * 34; s[0] += dt * 4.5;
         if (s[1] < 0) { s[1] = 40 + Math.random() * 4; s[0] = (Math.random() - 0.5) * 110; s[2] = (Math.random() - 0.5) * 110; }
@@ -1551,9 +1600,11 @@ export class ChangshaLowPolyWorld {
       this._rainFx.geometry.attributes.position.needsUpdate = true;
     }
     if (this._weather === 'snow' && this._snowFx) {
+      const snowN = Math.floor(this._snowSeed.length * fxRatio);
+      this._snowFx.geometry.setDrawRange(0, snowN);
       const a = this._snowFx.geometry.attributes.position.array;
       const cx = this.camTarget.x, cz = this.camTarget.z;
-      for (let i = 0; i < this._snowSeed.length; i++) {
+      for (let i = 0; i < snowN; i++) {
         const s = this._snowSeed[i];
         s[1] -= dt * 2.1;
         if (s[1] < 0) { s[1] = 40; s[0] = (Math.random() - 0.5) * 110; s[2] = (Math.random() - 0.5) * 110; }
@@ -1666,6 +1717,7 @@ export class ChangshaLowPolyWorld {
     if (this.shoreLampMat) this.shoreLampMat.opacity = shoreLamp * 0.85;
     if (this.bridgeLampMat) this.bridgeLampMat.opacity = Math.max(neon, shoreLamp);
     if (this.skyUniforms) this.skyUniforms.sunDir.value.copy(this.sunDir);
+    this._shadowForce = true;
     this.updateSunShadow(true);
   }
 
@@ -3007,8 +3059,12 @@ export class ChangshaLowPolyWorld {
       if (b.maxX < Math.min(cam.x, x) || b.minX > Math.max(cam.x, x) ||
           b.maxZ < Math.min(cam.z, z) || b.minZ > Math.max(cam.z, z) || b.maxY < Math.min(cam.y, y)) continue;
       let t0 = 0, t1 = 1, hit = true;
-      const axes = [[cam.x, vx, b.minX, b.maxX], [cam.y, vy, b.minY, b.maxY], [cam.z, vz, b.minZ, b.maxZ]];
-      for (const [o, d, mn, mx] of axes) {
+      const axes = this._occAxes || (this._occAxes = [[0,0,0,0],[0,0,0,0],[0,0,0,0]]);
+      axes[0][0]=cam.x; axes[0][1]=vx; axes[0][2]=b.minX; axes[0][3]=b.maxX;
+      axes[1][0]=cam.y; axes[1][1]=vy; axes[1][2]=b.minY; axes[1][3]=b.maxY;
+      axes[2][0]=cam.z; axes[2][1]=vz; axes[2][2]=b.minZ; axes[2][3]=b.maxZ;
+      for (let ai = 0; ai < 3; ai++) {
+        const o = axes[ai][0], d = axes[ai][1], mn = axes[ai][2], mx = axes[ai][3];
         if (Math.abs(d) < 1e-9) { if (o < mn || o > mx) { hit = false; break; } continue; }
         let ta = (mn - o) / d, tb = (mx - o) / d;
         if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
@@ -3378,8 +3434,8 @@ export class ChangshaLowPolyWorld {
         canopyMesh.setColorAt(idx, col);
       });
     });
-    trunkMesh.castShadow = true;
-    canopyMesh.castShadow = true;
+    trunkMesh.castShadow = !this.isMobile;
+    canopyMesh.castShadow = !this.isMobile; // 手机：树冠投影肉眼难辨，却占阴影通道大半三角面
     canopyMesh.receiveShadow = true;
     this.scene.add(trunkMesh, canopyMesh);
   }
@@ -4710,6 +4766,14 @@ export class ChangshaLowPolyWorld {
     }
 
     this._r3People();
+    // 阴影隔帧刷新：桌面每帧，手机精细档隔 1 帧、流畅档隔 2 帧（移动小物件影子滞后肉眼难辨）
+    if (this.renderer.shadowMap.enabled && this.sun.castShadow) {
+      const every = !this.isMobile ? 1 : (this._quality >= 1 ? 3 : 2);
+      if (this._shadowForce || (++this._shadowFrame % every) === 0) {
+        this.renderer.shadowMap.needsUpdate = true;
+        this._shadowForce = false;
+      }
+    }
     // 多通道渲染：MSAA 离屏（含深度）→ 合成 Shader；无 WebGL2 时直出
     if (this.post) {
       this.post.uniforms.time.value = t;
@@ -4725,10 +4789,16 @@ export class ChangshaLowPolyWorld {
     const h = this.container.clientHeight || window.innerHeight;
     const v = this._projVec;
     const nowMs0 = performance.now();
-    const occCheck = nowMs0 - (this._pinOccAt || 0) > 180; // 遮挡判定节流，拖动不卡
+    const occCheck = nowMs0 - (this._pinOccAt || 0) > (this.isMobile ? 300 : 180); // 遮挡判定节流，拖动不卡
     if (occCheck) this._pinOccAt = nowMs0;
     const camDir = this._camDirVec || (this._camDirVec = new THREE.Vector3());
     this.camera.getWorldDirection(camDir);
+    const lc = this._lastPinCam || (this._lastPinCam = { x: 1e9, z: 0, yaw: 0, zoom: 0 });
+    const camMoved = Math.abs(this.camTarget.x - lc.x) + Math.abs(this.camTarget.z - lc.z) > 0.004
+      || Math.abs(this.camYaw - lc.yaw) > 0.0006 || Math.abs(this.zoomScale - lc.zoom) > 0.0006;
+    lc.x = this.camTarget.x; lc.z = this.camTarget.z; lc.yaw = this.camYaw; lc.zoom = this.zoomScale;
+    const pinsDue = camMoved || nowMs0 - (this._pinDomAt || 0) > 300;
+    if (pinsDue) { this._pinDomAt = nowMs0;
     for (const p of this.pinAnchors) {
       if (!p.el) continue;
       v.set(p.x, p.y, p.z).project(this.camera);
@@ -4751,6 +4821,7 @@ export class ChangshaLowPolyWorld {
         p.el.style.transform = `translate3d(${sx.toFixed(1)}px,${sy.toFixed(1)}px,0) translate(-50%,-100%)`;
       }
     }
+    } // pinsDue
     for (const rp of this.remotePlayers.values()) {
       if (!rp.el) continue;
       v.set(rp.mesh.position.x, 2.08, rp.mesh.position.z).project(this.camera);
@@ -4774,7 +4845,8 @@ export class ChangshaLowPolyWorld {
     if (nowMs0 - (this._cullAt || 0) > 400) {
       this._cullAt = nowMs0;
       const fx = this.camTarget.x, fz = this.camTarget.z;
-      const cull = (mesh, r) => { if (mesh) mesh.visible = Math.hypot(mesh.position.x - fx, mesh.position.z - fz) < r; };
+      const cullK = this.isMobile ? 0.72 : 1;
+      const cull = (mesh, r) => { if (mesh) mesh.visible = Math.hypot(mesh.position.x - fx, mesh.position.z - fz) < r * cullK; };
       this.citizens.forEach(c => cull(c.mesh, 85));
       this.cars.forEach(c => cull(c.mesh, 110));
       this.boats.forEach(b => cull(b.mesh, 130));
@@ -4782,7 +4854,7 @@ export class ChangshaLowPolyWorld {
       if (this._changyaSchool) cull(this._changyaSchool.group, 120);
     }
     // 圣诞树留言球名字标签（面向镜头、防重叠、远处隐藏）
-    this._updateChristmasLabels(w, h, performance.now());
+    if (pinsDue || this._christmasBallAnim?.size) this._updateChristmasLabels(w, h, performance.now());
     // 表情气泡：跟随玩家头顶上浮消散
     const nowMs = performance.now();
     for (let i = this.emoteBubbles.length - 1; i >= 0; i--) {
