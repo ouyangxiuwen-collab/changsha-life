@@ -1,6 +1,6 @@
 // 长沙人生 · Changsha Life（1:1 真实长沙 GPS 坐标 + 电影级 GLB 模型热插拔）
-import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261222a';
-import { MultiplayerClient } from './multiplayer.js?v=20261222a';
+import { ChangshaLowPolyWorld, REAL_GPS, gpsToWorld } from './changsha3dMap.js?v=20261224b';
+import { MultiplayerClient } from './multiplayer.js?v=20261224a';
 import { sfx } from './sfx.js?v=20261213d';
 import { generateSharePoster } from './poster.js?v=20261213d';
 
@@ -199,6 +199,8 @@ const mp = new MultiplayerClient({
       if (Array.isArray(msg.players) && world3d) {
         msg.players.forEach(p => { if (p.id !== mp.yourId) world3d.upsertRemotePlayer(p, openRemotePlayerSheet); });
       }
+      if (msg.claimRules && msg.claimRules.caps) claimCaps = msg.claimRules.caps; // 旧服务端不下发 → 保持本地发奖
+      claimUsed = Number(msg.claimUsed) || 0;
       refresh();
     } else if (msg.type === 'player_join' && msg.player && msg.player.id !== mp.yourId) {
       if (world3d) world3d.upsertRemotePlayer(msg.player, openRemotePlayerSheet);
@@ -273,7 +275,15 @@ const mp = new MultiplayerClient({
       S.money += amt;
       toast(`🧧 收到【${msg.fromName}】发来的 ¥${amt} 街头红包！`);
       refresh();
+    } else if (msg.type === 'claim_result') {
+      settleClaimResult(msg);
     }
+  },
+  onStatus: (ok) => {
+    if (ok) return;
+    const pend = pendingClaim && takePendingClaim(pendingClaim); // 结算时断线：按离线单机处理，沿用本地奖励
+    if (!pend) return;
+    addMoney(pend.pay); save(); pend.done(pend.pay, '');
   }
 });
 
@@ -319,7 +329,7 @@ function syncMpProfile() {
   const f = FATES[S.fateId || 'poor'];
   const px = world3d?.playerTarget?.x ?? 1;
   const pz = world3d?.playerTarget?.z ?? 19;
-  mp.joinOrSync({ name: S.name, gender: S.gender, badge: f.badge, netWorth: calcNetWorth(), money: S.money, x: px, z: pz });
+  mp.joinOrSync({ name: S.name, gender: S.gender, badge: f.badge, netWorth: calcNetWorth(), money: S.money, x: px, z: pz, playerId: myPlayerId() });
 }
 
 function openRemotePlayerSheet(p) {
@@ -1725,6 +1735,7 @@ function checkEnergy(cost) {
 // ===== 5 套专属职业小游戏 =====
 // 每个街区只启动自己专属的游戏，不串图
 function launchDistrictJob(d) {
+  startClaimGame(d.id); // 奖励按街区 ID 申报
   if (d.jobType === 'delivery') startDelivery(false, d.payBase, d.jobName);
   else if (d.jobType === 'photo') startPhoto(d.payBase / 15, d.jobName);
   else if (d.jobType === 'recipe_tea') startRecipeJob(d.jobName, d.payBase, 'tea');
@@ -1738,6 +1749,7 @@ function launchDistrictJob(d) {
 
 function startDelivery(isTutorial, customBase = null, customTitle = '送外卖') {
   const cost = 10; if (!checkEnergy(cost)) return;
+  startClaimGame('wuyi'); // 新手首单 / 五一广场跑单都算五一广场（T1）
   clearActiveTimer();
   const mg = $('minigame'), time = isTutorial ? 12 : 8;
   const dest = isTutorial ? '黄兴铜像' : '顾客手里';
@@ -1884,11 +1896,76 @@ function startFashionJob(title, payBase) {
   mg.classList.remove('hidden'); renderRound();
 }
 
+// ===== 小游戏奖励入账：在线时服务端核定（每人每小游戏每日 3 次，收益 100%/70%/40%，单次不超该档上限）=====
+const PLAYER_ID_KEY = 'changsha_player_id_v1';
+// 匿名玩家 ID：客户端生成并存 localStorage（不进存档码），随 join 和领奖请求上报，服务端按它记当日领奖次数
+function myPlayerId() {
+  let id = '';
+  try { id = localStorage.getItem(PLAYER_ID_KEY) || ''; } catch {}
+  if (!/^pid_[0-9a-f]{32}$/.test(id)) {
+    const bytes = new Uint8Array(16);
+    if (globalThis.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+    else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+    id = 'pid_' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem(PLAYER_ID_KEY, id); } catch {}
+  }
+  return id;
+}
+let claimCaps = {}; // 服务端 welcome 下发的各小游戏单次上限；没有的游戏（或旧服务端）沿用本地发奖
+let claimUsed = 0; // 今日全小游戏共享已领次数，只用于开局提示
+let claimGameId = null; // 当前进行的小游戏 ID，结算时据此申报
+let pendingClaim = null; // 等待服务端 claim_result 的那一局
+function claimCap(game) { return !!game && Object.prototype.hasOwnProperty.call(claimCaps, game) ? claimCaps[game] : null; }
+// 开局登记小游戏；今日奖励已领满时提醒一句（仍可玩，经验和人气照常）
+function startClaimGame(game) {
+  claimGameId = game;
+  if (mp.connected && claimUsed >= 3) toast('🎮 今日小游戏奖励已领满 3 次（全小游戏共享），再玩只涨经验和人气，明天再来领奖励');
+}
+// 奖励结算：离线或服务端未纳管的玩法沿用本地逻辑；在线时向服务端申报，只入账服务端核定的金额
+function settleReward(game, pay, done) {
+  const cap = claimCap(game);
+  const local = () => { addMoney(pay); save(); done(pay, ''); };
+  if (!mp.connected || cap === null) return local();
+  const pend = pendingClaim = { game, done, pay, timers: [] };
+  const later = (ms, fn) => { const t = setTimeout(fn, ms); pend.timers.push(t); };
+  // 请求金额先按上限封顶：加成后的本地收益可能超顶，直接申报会被服务端拒收
+  if (!mp.sendClaim(game, Math.max(0, Math.min(pay, cap)), myPlayerId())) { takePendingClaim(pend); return local(); } // 没发出去 = 已断线，按离线处理
+  later(350, () => { $('minigame').innerHTML = '<div class="mg-title">⏳ 奖励结算中…</div>'; }); // 响应慢时给个过渡，免得像卡死
+  later(6000, () => {
+    if (takePendingClaim(pend)) { save(); done(0, '📶 网络不稳，奖励未确认（未入账），请检查网络后再玩'); }
+  });
+}
+// 取走等待中的领奖请求并清掉它的定时器；已被回包/断线/超时处理过则返回 null，防重复结算
+function takePendingClaim(pend) {
+  if (pendingClaim !== pend) return null;
+  pendingClaim = null;
+  pend.timers.forEach(clearTimeout);
+  return pend;
+}
+function settleClaimResult(msg) {
+  const pend = pendingClaim && takePendingClaim(pendingClaim);
+  if (!pend) return;
+  const granted = msg.ok && typeof msg.granted === 'number' ? Math.max(0, msg.granted) : 0;
+  if (granted > 0) { addMoney(granted); claimUsed = 3 - (Number(msg.remaining) || 0); } else save();
+  const notes = {
+    daily_limit: '🎁 今日小游戏奖励已领满 3 次（全小游戏共享），明天再来（经验和人气照常）',
+    over_cap: '🚫 申报金额超过单次上限，未入账',
+    unknown_game: '🚫 服务端未识别该小游戏，未入账',
+    bad_amount: '🚫 奖励金额无效，未入账',
+    bad_player: '🚫 玩家身份校验失败，未入账',
+    state_error: '🚫 服务端记账失败，未入账',
+    busy: '🚫 服务端繁忙，未入账'
+  };
+  const decayed = msg.decay < 1 ? `（收益 ${Math.round(msg.decay * 100)}%）` : '';
+  pend.done(granted, granted > 0 ? `今日第 ${msg.index}/3 次领取${decayed} · 还可领 ${msg.remaining} 次` : (notes[msg.reason] || '🚫 服务端未通过本次奖励申报（未入账）'));
+}
+
 function showResult(stars, pay, msg, after, retry, opts = {}) {
+  const game = claimGameId; claimGameId = null;
+  settleReward(game, pay, (granted, note) => renderResult(stars, granted, msg, after, retry, opts, note));
+}
+function renderResult(stars, pay, msg, after, retry, opts = {}, note = '') {
   const mg = $('minigame');
-  // 奖励在结算页出现时一次性入账并落盘：点「收下」只关闭，刷新不丢钱、连点也不重复发
-  addMoney(pay);
-  save();
   let closed = false;
   const okLabel = opts.okLabel || '收下';
   const retryLabel = opts.retryLabel || '收下并再来一次';
@@ -1896,6 +1973,7 @@ function showResult(stars, pay, msg, after, retry, opts = {}) {
     ${opts.detail ? `<div class="mg-sub">${opts.detail}</div>` : ''}
     <div class="result-stars">${'⭐'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
     <div class="result-money">+ ¥${pay}</div>
+    ${note ? `<div class="mg-sub">${note}</div>` : ''}
     <div class="btn-col" style="width:100%;margin-top:auto">
       ${retry && (stars < 3 || opts.retryLabel) ? `<button class="btn-big" id="mg-retry" disabled>${retryLabel}</button>` : ''}
       <button class="${retry && opts.retryLabel ? 'btn-ghost' : 'btn-big'}" id="mg-ok" disabled>${okLabel}</button>
@@ -2382,6 +2460,7 @@ const POEM_QUIZ = [
 ];
 function startPoemGame() {
   if (!checkEnergy(6)) return;
+  startClaimGame('poem');
   clearActiveTimer();
   const mg = $('minigame');
   const rounds = [...POEM_QUIZ].sort(() => Math.random() - 0.5).slice(0, 3);
@@ -2424,6 +2503,7 @@ function startPoemGame() {
 // 🍸 解放西酒吧 · 摇骰子比大小（三局两胜）
 function startDiceGame() {
   if (!checkEnergy(6)) return;
+  startClaimGame('dice');
   clearActiveTimer();
   const mg = $('minigame');
   const faces = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
@@ -2531,6 +2611,7 @@ function paintScore(guide, strokes) {
 }
 function startPaintGame() {
   if (!checkEnergy(6)) return;
+  startClaimGame('paint');
   clearActiveTimer();
   const mg = $('minigame');
   const target = PAINT_TARGETS[Math.floor(Math.random() * PAINT_TARGETS.length)];

@@ -271,8 +271,8 @@ export class ChangshaLowPolyWorld {
       this._softwareGL = /swiftshader|llvmpipe|software/i.test(rn);
       this._webgl2 = !!probe; }
     // 20261222a 手机流畅优先：多数手机先以流畅档进城（进城不卡），帧率富余再自动升回精细档
-    const weakDevice = this.isMobile && ((navigator.hardwareConcurrency || 8) <= 6 || (navigator.deviceMemory || 8) <= 4 || (window.devicePixelRatio || 1) >= 2.6);
-    this._quality = weakDevice ? 1 : 0; // 0 精细基线 / 1 流畅 / 2 省电，运行时按帧率自动升降
+    // 20261224a：优化版真机仍卡，手机一律流畅档进城，帧率持续富余才升精细档
+    this._quality = this.isMobile ? 1 : 0; // 0 精细基线 / 1 流畅 / 2 省电，运行时按帧率自动升降
     this._qualityChangedAt = performance.now();
     this._fpsFrames = 0; this._fpsTime = 0; this._lastFrameAt = 0;
     // 有后处理离屏通道时默认帧缓冲的抗锯齿纯属浪费填充率，关掉
@@ -305,7 +305,7 @@ export class ChangshaLowPolyWorld {
     this.sun = new THREE.DirectionalLight(0xfff6ea, 3.0);
     this.sun.castShadow = true;
     // 2048×2048 阴影贴图（流畅档 1024），阴影相机跟随镜头焦点并做纹素对齐，旋转不闪烁
-    const shadowSize = this.isMobile ? (this._quality >= 1 ? 768 : 1024) : (this._quality >= 1 ? 1024 : 2048);
+    const shadowSize = this.isMobile ? (this._quality >= 1 ? 640 : 1024) : (this._quality >= 1 ? 1024 : 2048);
     this.sun.shadow.mapSize.set(shadowSize, shadowSize);
     this.sun.shadow.camera.near = 30;
     this.sun.shadow.camera.far = 230;
@@ -335,8 +335,8 @@ export class ChangshaLowPolyWorld {
     // 20261222a：手机填充率是卡顿主因，DPR 与总像素预算按档收紧（桌面不变）
     const q = this._quality || 0;
     if (this.isMobile) {
-      const dprCap = q === 2 ? 1.0 : q === 1 ? 1.25 : 1.5;
-      const cap = q === 2 ? 550000 : q === 1 ? 850000 : 1350000;
+      const dprCap = q === 2 ? 0.9 : q === 1 ? 1.15 : 1.35;
+      const cap = q === 2 ? 420000 : q === 1 ? 700000 : 1050000;
       const scale = Math.sqrt(cap / Math.max(1, w * h));
       this.renderer.setPixelRatio(Math.max(0.75, Math.min(window.devicePixelRatio || 1, dprCap, scale)));
       return;
@@ -353,7 +353,7 @@ export class ChangshaLowPolyWorld {
     if (tier === this._quality || this._softwareGL) return;
     this._quality = tier;
     this._qualityChangedAt = performance.now();
-    const shadowSize = this.isMobile ? (tier >= 2 ? 512 : tier >= 1 ? 768 : 1024)
+    const shadowSize = this.isMobile ? (tier >= 2 ? 512 : tier >= 1 ? 640 : 1024)
       : (tier >= 2 ? 768 : tier >= 1 ? 1024 : 2048);
     if (this.sun && this.sun.shadow.mapSize.x !== shadowSize) {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);
@@ -377,10 +377,10 @@ export class ChangshaLowPolyWorld {
     const fps = this._fpsFrames * 1000 / Math.max(1, this._fpsTime);
     this._fpsFrames = 0; this._fpsTime = 0;
     if (now - this._qualityChangedAt < 2500) return; // 加载期抖动不触发降档
-    const dropAt = this.isMobile ? 45 : 32;
-    if (fps < 24 && this._quality < 2) this.applyQuality(2); // 极卡直接省电档，不逐级熬
+    const dropAt = this.isMobile ? 50 : 32;
+    if (fps < 26 && this._quality < 2) this.applyQuality(2); // 极卡直接省电档，不逐级熬
     else if (fps < dropAt && this._quality < 2) this.applyQuality(this._quality + 1);
-    else if (fps > 58 && this._quality > 0 && now - this._qualityChangedAt > 12000) this.applyQuality(this._quality - 1);
+    else if (fps > 58 && this._quality > 0 && now - this._qualityChangedAt > 15000) this.applyQuality(this._quality - 1);
   }
 
   // 后处理 RT 参数随档位：手机一律 8bit（HalfFloat 解析带宽翻倍），流畅/省电档关 MSAA
@@ -1178,6 +1178,142 @@ export class ChangshaLowPolyWorld {
           }
         }
 
+        // 20261224a 空地填充：OSM 缺失的非地标建筑以轻量盒体补齐（用户反馈空地太多不符合实际）。
+        // 盒体直接并入现有 wall/roof 合批桶：零新增 draw call，每栋仅 12 三角面，不逐栋 Mesh。
+        // 落位避让：真实建筑轮廓、道路中心线+路宽、公园、江面岸线、老街区、IFS/圣诞树/铜像等。
+        {
+          let fSeed = 20261224;
+          const frnd = () => { fSeed = (fSeed * 16807) % 2147483647; return fSeed / 2147483647; };
+          const CELL = 4;
+          const fpGrid = new Map(), roadGrid = new Map();
+          const gkey = (x, z) => Math.floor(x / CELL) + ':' + Math.floor(z / CELL);
+          const gridPush = (grid, minX, minZ, maxX, maxZ, item) => {
+            for (let gx = Math.floor(minX / CELL); gx <= Math.floor(maxX / CELL); gx++)
+              for (let gz = Math.floor(minZ / CELL); gz <= Math.floor(maxZ / CELL); gz++) {
+                const k = gx + ':' + gz;
+                if (!grid.has(k)) grid.set(k, []);
+                grid.get(k).push(item);
+              }
+          };
+          for (const fp of this._buildingFootprints) gridPush(fpGrid, fp.minX - 0.4, fp.minZ - 0.4, fp.maxX + 0.4, fp.maxZ + 0.4, fp);
+          for (const r of (osm.roads || [])) {
+            const pts = r.p || [];
+            for (let i = 0; i + 1 < pts.length; i++) {
+              const seg = { ax: pts[i][0], az: pts[i][1], bx: pts[i + 1][0], bz: pts[i + 1][1], hw: (r.w || 0.5) / 2 };
+              gridPush(roadGrid, Math.min(seg.ax, seg.bx) - 2.2, Math.min(seg.az, seg.bz) - 2.2,
+                Math.max(seg.ax, seg.bx) + 2.2, Math.max(seg.az, seg.bz) + 2.2, seg);
+            }
+          }
+          const distSeg = (x, z, s) => {
+            const dx = s.bx - s.ax, dz = s.bz - s.az, l2 = dx * dx + dz * dz || 1e-9;
+            const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
+            return Math.hypot(x - (s.ax + dx * t), z - (s.az + dz * t));
+          };
+          const placedFill = [];
+          const keepOut = [
+            { x: 15.5, z: 19.5, r: 6.4 },   // 圣诞树广场
+            { x: 0.15, z: 12.45, r: 2.6 },  // 黄兴铜像广场
+            { x: 8, z: -59, r: 13 },        // 长雅中学
+            ...exclusions.map(e => ({ x: e.x, z: e.z, r: e.r + 1.2 })),
+          ];
+          const inOldZone = (x, z) =>
+            (x > -21 && x < -11 && z > -5 && z < 19) ||   // 太平街
+            (x > -21 && x < -6 && z > 19 && z < 37) ||    // 坡子街/火宫殿
+            (x > -15 && x < -3 && z > -48 && z < -31) ||  // 潮宗街
+            (x > -5 && x < 8 && z > 9 && z < 46);         // 黄兴步行街
+          const pushFillBox = (cx, cz, w, d, h, ang, style) => {
+            const wb = wallBuckets[style], rb = roofBuckets[style];
+            const cos = Math.cos(ang), sin = Math.sin(ang);
+            const corner = (lx, lz) => [cx + lx * cos - lz * sin, cz + lx * sin + lz * cos];
+            const tintV = 0.88 + frnd() * 0.16, warm = (frnd() - 0.5) * 0.05;
+            const tint = [tintV + warm, tintV, tintV - warm];
+            const yA = y0, yB = y0 + h, baseH = Math.min(0.62, h * 0.32);
+            const sides = [
+              [[-w/2, d/2], [w/2, d/2]], [[w/2, -d/2], [-w/2, -d/2]],
+              [[w/2, d/2], [w/2, -d/2]], [[-w/2, -d/2], [-w/2, d/2]],
+            ];
+            let uAcc = frnd() * 4;
+            for (const [[lax, laz], [lbx, lbz]] of sides) {
+              const [ax, az] = corner(lax, laz), [bx, bz] = corner(lbx, lbz);
+              const len = Math.hypot(bx - ax, bz - az);
+              const nx = -(bz - az) / len, nz = (bx - ax) / len;
+              const u0 = uAcc * 0.13, u1 = (uAcc + len) * 0.13; uAcc += len;
+              const segs = [
+                [yA, yA + baseH, [0.68, 0.65, 0.63], [0.96, 0.96, 0.97]],
+                [yA + baseH, yB, [0.96, 0.96, 0.97], [1.02, 1.02, 1.01]],
+              ];
+              for (const [sy0, sy1, cBot, cTop] of segs) {
+                if (sy1 - sy0 < 0.02) continue;
+                const v0 = (sy0 - yA) * 0.15, v1 = (sy1 - yA) * 0.15;
+                wb.pos.push(ax, sy0, az, bx, sy0, bz, bx, sy1, bz, ax, sy0, az, bx, sy1, bz, ax, sy1, az);
+                for (let k = 0; k < 6; k++) wb.norm.push(nx, 0, nz);
+                wb.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+                const cb = [cBot[0] * tint[0], cBot[1] * tint[1], cBot[2] * tint[2]];
+                const ct = [cTop[0] * tint[0], cTop[1] * tint[1], cTop[2] * tint[2]];
+                wb.col.push(...cb, ...cb, ...ct, ...cb, ...ct, ...ct);
+              }
+            }
+            const c00 = corner(-w/2, -d/2), c10 = corner(w/2, -d/2), c11 = corner(w/2, d/2), c01 = corner(-w/2, d/2);
+            const roofCol = frnd() < 0.25 ? [0.52, 0.52, 0.54] : [0.86 + frnd() * 0.12, 0.84 + frnd() * 0.12, 0.80 + frnd() * 0.11];
+            rb.pos.push(c00[0], yB, c00[1], c11[0], yB, c11[1], c10[0], yB, c10[1],
+                        c00[0], yB, c00[1], c01[0], yB, c01[1], c11[0], yB, c11[1]);
+            for (let k = 0; k < 6; k++) rb.norm.push(0, 1, 0);
+            rb.uv.push(c00[0] * 0.24, c00[1] * 0.24, c11[0] * 0.24, c11[1] * 0.24, c10[0] * 0.24, c10[1] * 0.24,
+                       c00[0] * 0.24, c00[1] * 0.24, c01[0] * 0.24, c01[1] * 0.24, c11[0] * 0.24, c11[1] * 0.24);
+            for (let k = 0; k < 6; k++) rb.col.push(...roofCol);
+            if (h > 2.8) this._pinOccluders.push({ minX: cx - w/2, maxX: cx + w/2, minY: 0, maxY: yB, minZ: cz - d/2, maxZ: cz + d/2 });
+          };
+          const tryFill = (cx, cz, w, d) => {
+            const rad = Math.hypot(w, d) / 2;
+            if (cx - rad < shoreX(cz) + 1.6) return false;                    // 不压江/风光带
+            if (cx >= 0.4 && cx <= 17.8 && cz >= 1.0 && cz <= 10.8) return false; // IFS 地标占地
+            if (inOldZone(cx, cz)) return false;
+            for (const ko of keepOut) if (Math.hypot(cx - ko.x, cz - ko.z) < ko.r + rad * 0.5) return false;
+            for (const pts of (osm.parks || [])) {
+              if (pts && pts.length >= 3 && pointInPolygon(cx, cz, pts)) return false;
+            }
+            const nearFp = fpGrid.get(gkey(cx, cz)) || [];
+            for (const fp of nearFp) {
+              if (cx + rad + 1 < fp.minX || cx - rad - 1 > fp.maxX ||
+                  cz + rad + 1 < fp.minZ || cz - rad - 1 > fp.maxZ) continue;
+              if (distanceToPolygon(cx, cz, fp.pts) < rad * 0.78 + 0.22) return false; // 按真实轮廓避让
+            }
+            const nearRoad = roadGrid.get(gkey(cx, cz)) || [];
+            for (const s of nearRoad) if (distSeg(cx, cz, s) < s.hw + rad * 0.42 + 0.12) return false;
+            for (const p of placedFill) if (Math.hypot(cx - p[0], cz - p[1]) < (rad + p[2]) * 0.84) return false;
+            return true;
+          };
+          let fillCount = 0;
+          const fillPass = (x0, x1, z0, z1, step, wMin, wMax, prob) => {
+            for (let gx = x0; gx <= x1; gx += step) {
+              for (let gz = z0; gz <= z1; gz += step) {
+                const cx = gx + (frnd() - 0.5) * step * 0.55;
+                const cz = gz + (frnd() - 0.5) * step * 0.55;
+                const coreDist = Math.hypot(cx - 2, cz - 12);
+                const p = prob * (coreDist < 22 ? 1 : coreDist < 38 ? 0.78 : 0.52);
+                if (frnd() > p) continue;
+                const w = wMin + frnd() * (wMax - wMin);
+                const d = wMin + frnd() * (wMax - wMin);
+                if (!tryFill(cx, cz, w, d)) continue;
+                const hBase = coreDist < 18 ? 3.2 + frnd() * 5.6
+                  : coreDist < 32 ? 2.2 + frnd() * 3.8
+                  : 1.4 + frnd() * 2.4;
+                const h = Math.min(hBase, 9.5);
+                const ang = (frnd() < 0.82 ? 0 : Math.PI / 2) + (frnd() - 0.5) * 0.10;
+                const style = h > 5.2 ? (frnd() < 0.6 ? 1 : 2) : (frnd() < 0.62 ? 4 : 2);
+                pushFillBox(cx, cz, w, d, h, ang, style);
+                placedFill.push([cx, cz, Math.hypot(w, d) / 2]);
+                fillCount++;
+              }
+            }
+          };
+          fillPass(-30, 52, -54, 78, 2.1, 1.3, 2.6, 0.95);    // 主填充：核心及南/东/北空街区
+          fillPass(-28, 44, -48, 68, 1.35, 0.85, 1.6, 0.62);  // 细填充：补街区内缝隙
+          fillPass(-26, 40, -42, 62, 1.05, 0.65, 1.25, 0.48); // 三填充：小体量补满街区内部
+          this._fillStats = { count: fillCount, tris: fillCount * 18 };
+          console.info('[fill-buildings]', JSON.stringify(this._fillStats));
+        }
+
         const commitBucket = (bk, mat, cast = false) => {
           if (!bk.pos.length) return;
           const g = new THREE.BufferGeometry();
@@ -1201,6 +1337,19 @@ export class ChangshaLowPolyWorld {
         this.buildStreetStorefronts(osm);
         this.buildStreetDetail();
         this.auditPlacements();
+        if (this.isMobile) { // 20261224a 手机阴影瘦身：小件道具投影肉眼难辨，却占阴影通道大半draw call
+          let trimmed = 0;
+          this.scene.traverse(o => {
+            if (!o.isMesh || !o.castShadow || !o.geometry) return;
+            const g = o.geometry;
+            const tris = ((g.index ? g.index.count : g.attributes.position.count) / 3) * (o.isInstancedMesh ? o.count : 1);
+            if (!g.boundingSphere) g.computeBoundingSphere();
+            const radius = (g.boundingSphere?.radius || 0) * Math.max(o.scale.x, o.scale.y, o.scale.z);
+            if (tris < 500 && radius < 3) { o.castShadow = false; trimmed++; }
+          });
+          this._shadowTrimmed = trimmed;
+          console.info('[shadow-trim]', trimmed);
+        }
 
         // 3. 将 17 处公园与 798 条真实弯曲道路用 2048×2048 圆角矢量抗锯齿绘制到地面贴图（彻底消灭弯道碎片与路口锯齿！）
         const MAP_SIZE = 196; // 覆盖 x: [-102 .. +94]（含橘子洲/河西路网）, z: [-90 .. +106]
@@ -2692,9 +2841,9 @@ export class ChangshaLowPolyWorld {
 
     // 缠绕彩灯：螺旋灯串（InstancedMesh 一次绘制，夜里自发光感）
     const bulbCols = [0xffd970, 0xff5a4e, 0x4ec9ff, 0xff8fd0, 0x7dff9a, 0xffb84d];
-    const lightCount = 640;
+    const lightCount = this.isMobile ? 384 : 640;
     const lightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const lights = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 8, 6), lightMat, lightCount);
+    const lights = new THREE.InstancedMesh(new THREE.SphereGeometry(0.15, this.isMobile ? 6 : 8, this.isMobile ? 4 : 6), lightMat, lightCount);
     const m4 = new THREE.Matrix4(), col = new THREE.Color();
     for (let i = 0; i < lightCount; i++) {
       const t = i / lightCount;
@@ -2712,8 +2861,8 @@ export class ChangshaLowPolyWorld {
 
     // 装饰圣诞球：120 颗合批实例化，贴树冠表面随机分布
     const ballCols = [0xe23b2e, 0xf2b83b, 0x2e7fe2, 0xff7fb8, 0x9b5de5, 0xf4f1e6];
-    const ballCount = 170;
-    const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.23, 14, 10),
+    const ballCount = this.isMobile ? 110 : 170;
+    const balls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.24, this.isMobile ? 10 : 14, this.isMobile ? 7 : 10),
       new THREE.MeshBasicMaterial({ color: 0xffffff }), ballCount);
     for (let i = 0; i < ballCount; i++) {
       const t = Math.pow(rnd(), 0.8);
@@ -2734,7 +2883,7 @@ export class ChangshaLowPolyWorld {
     this._christmasBallCols = ballCols;
     this._christmasTierAt = tierAt;
     this._christmasCanopy = { bot: canopyBot, top: canopyTop };
-    const msgBalls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.60, 20, 16),
+    const msgBalls = new THREE.InstancedMesh(new THREE.SphereGeometry(0.60, this.isMobile ? 12 : 20, this.isMobile ? 9 : 16),
       new THREE.MeshBasicMaterial({ color: 0xffffff }), 320);
     msgBalls.count = 0;
     msgBalls.userData.clickMeta = { type: 'christmas-ball', site };
@@ -2744,7 +2893,7 @@ export class ChangshaLowPolyWorld {
     // 光晕层：同位置放大透明球，叠加发光呼吸（不参与点击拾取，不挡广告牌/树）
     const haloMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.30,
       blending: THREE.AdditiveBlending, depthWrite: false });
-    const halos = new THREE.InstancedMesh(new THREE.SphereGeometry(0.92, 16, 12), haloMat, 320);
+    const halos = new THREE.InstancedMesh(new THREE.SphereGeometry(0.92, this.isMobile ? 10 : 16, this.isMobile ? 7 : 12), haloMat, 320);
     halos.count = 0;
     halos.renderOrder = 4;
     g.add(halos);
@@ -2953,7 +3102,7 @@ export class ChangshaLowPolyWorld {
     const treePos = [[-9, 5.8], [-5.5, 6.2], [5.5, 6.2], [9, 5.8], [-9.2, -5.8], [9.2, -6], [-4.5, 0.5], [3.8, -0.6], [-9.2, 1.5], [9.3, 4.8]];
     const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.1, 0.8, 6),
       new THREE.MeshStandardMaterial({ color: 0x5a4230, roughness: 0.95 }), treePos.length);
-    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.62, 1),
+    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.62, this.isMobile ? 0 : 1),
       new THREE.MeshStandardMaterial({ color: 0x3e7a3c, flatShading: true, roughness: 0.92 }), treePos.length);
     treePos.forEach(([tx, tz], i) => {
       m4.makeTranslation(tx, 0.62, tz); trunks.setMatrixAt(i, m4);
@@ -3311,7 +3460,7 @@ export class ChangshaLowPolyWorld {
     const base = new THREE.Color(leafHex);
     [[0, 1.62, 0, 0.88], [0.48, 1.32, 0.2, 0.6], [-0.44, 1.38, -0.18, 0.55]].forEach(([ox, oy, oz, r], i) => {
       const col = base.clone().offsetHSL(0.01 * (i - 1), 0, 0.03 * (1 - i));
-      const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1),
+      const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(r, this.isMobile ? 0 : 1),
         new THREE.MeshStandardMaterial({ color: col, flatShading: true, roughness: 0.9 }));
       blob.position.set(ox, oy, oz);
       blob.castShadow = true;
@@ -3384,7 +3533,7 @@ export class ChangshaLowPolyWorld {
 
     const N = spots.length;
     const trunkMesh = new THREE.InstancedMesh(
-      new THREE.CylinderGeometry(0.061, 0.122, 1.05, 6),
+      new THREE.CylinderGeometry(0.061, 0.122, 1.05, this.isMobile ? 5 : 6),
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }), N);
     const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
     canopyMat.onBeforeCompile = (shader) => {
@@ -3400,7 +3549,7 @@ export class ChangshaLowPolyWorld {
          'transformed.z += cos(uTime * 1.05 + swayPh * 1.3) * swayAmt * 0.7;'].join(String.fromCharCode(10)));
     };
     canopyMat.customProgramCacheKey = () => 'tree-sway';
-    const crown = new THREE.IcosahedronGeometry(0.85, 1);
+    const crown = new THREE.IcosahedronGeometry(0.85, this.isMobile ? 0 : 1); // 手机树冠面数砍至1/4
     const pos = crown.attributes.position, shades = [];
     for (let j = 0; j < pos.count; j++) {
       const x = pos.getX(j), y = pos.getY(j), z = pos.getZ(j);
@@ -3410,7 +3559,8 @@ export class ChangshaLowPolyWorld {
       shades.push(light*(1 + y*0.12), light, light*0.94);
     }
     crown.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
-    const canopyMesh = new THREE.InstancedMesh(crown, canopyMat, N * 5);
+    const blobsPerTree = this.isMobile ? 3 : 5; // 手机每棵3球（原5球），树冠总面数约-85%
+    const canopyMesh = new THREE.InstancedMesh(crown, canopyMat, N * blobsPerTree);
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
     const blobOffsets = [[0, 1.66, 0, 1], [0.52, 1.34, 0.22, 0.7], [-0.48, 1.4, -0.2, 0.64], [0.18, 1.18, -0.42, 0.55], [-0.22, 1.22, 0.44, 0.52]]; // 五球不规则树冠，告别棒棒糖
@@ -3423,12 +3573,13 @@ export class ChangshaLowPolyWorld {
       trunkMesh.setMatrixAt(i, dummy.matrix);
       trunkMesh.setColorAt(i, col.setHex(0x776452).multiplyScalar(0.64 + randomTree()*0.43));
       const hue = 0.217 + randomTree()*0.102, value = 0.084 + randomTree()*0.057;
-      blobOffsets.forEach(([ox, oy, oz, bs], b) => {
+      blobOffsets.slice(0, blobsPerTree).forEach(([ox, oy, oz, bs0], b) => {
+        const bs = this.isMobile ? bs0 * 1.18 : bs0;
         dummy.position.set(x + ox * s, gy + oy * s, z + oz * s);
         dummy.scale.set(s * bs, s * bs * 0.84, s * bs);
         dummy.rotation.set(randomTree() * 0.6, randomTree() * Math.PI * 2, randomTree() * 0.6);
         dummy.updateMatrix();
-        const idx = i * 5 + b;
+        const idx = i * blobsPerTree + b;
         canopyMesh.setMatrixAt(idx, dummy.matrix);
         col.setHSL(hue + randomTree()*0.016, 0.42 + randomTree()*0.12, value * (b ? 0.85 : 1.14));
         canopyMesh.setColorAt(idx, col);
@@ -3802,7 +3953,7 @@ export class ChangshaLowPolyWorld {
       dummy.scale.setScalar(r.r); dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, col.setHex(r.color));
     });
-    const streetCrowns = commit(blobs, new THREE.IcosahedronGeometry(1, 1),
+    const streetCrowns = commit(blobs, new THREE.IcosahedronGeometry(1, this.isMobile ? 0 : 1),
       new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 }), (b, i, mesh) => {
         dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0.3, b.x * 1.7, 0.2);
         dummy.scale.set(b.s, b.s * 0.85, b.s); dummy.updateMatrix();
@@ -4797,7 +4948,7 @@ export class ChangshaLowPolyWorld {
     const camMoved = Math.abs(this.camTarget.x - lc.x) + Math.abs(this.camTarget.z - lc.z) > 0.004
       || Math.abs(this.camYaw - lc.yaw) > 0.0006 || Math.abs(this.zoomScale - lc.zoom) > 0.0006;
     lc.x = this.camTarget.x; lc.z = this.camTarget.z; lc.yaw = this.camYaw; lc.zoom = this.zoomScale;
-    const pinsDue = camMoved || nowMs0 - (this._pinDomAt || 0) > 300;
+    const pinsDue = (camMoved && nowMs0 - (this._pinDomAt || 0) > (this.isMobile ? 50 : 0)) || nowMs0 - (this._pinDomAt || 0) > 300;
     if (pinsDue) { this._pinDomAt = nowMs0;
     for (const p of this.pinAnchors) {
       if (!p.el) continue;
@@ -4845,7 +4996,7 @@ export class ChangshaLowPolyWorld {
     if (nowMs0 - (this._cullAt || 0) > 400) {
       this._cullAt = nowMs0;
       const fx = this.camTarget.x, fz = this.camTarget.z;
-      const cullK = this.isMobile ? 0.72 : 1;
+      const cullK = this.isMobile ? 0.60 : 1;
       const cull = (mesh, r) => { if (mesh) mesh.visible = Math.hypot(mesh.position.x - fx, mesh.position.z - fz) < r * cullK; };
       this.citizens.forEach(c => cull(c.mesh, 85));
       this.cars.forEach(c => cull(c.mesh, 110));
