@@ -263,6 +263,63 @@ setInterval(() => {
   if (changed) scheduleSave();
 }, 3600 * 1000);
 
+// ===== 小游戏奖励领取校验：按 玩家ID + 上海日期 记账，全小游戏共享当日 3 次，收益 100%/70%/40%，单次不超街区档位上限 =====
+const CLAIM_STATE_FILE = path.join(__dirname, 'claim_state.json'); // 与 world_state.json 分开存，互不影响
+const CLAIMS_PER_DAY = 3;
+const CLAIM_DECAY = [1, 0.7, 0.4]; // 当日第 1/2/3 次领奖的收益比例
+// 可领奖的小游戏 → 单次申报金额上限：9 个街区职业小游戏按解锁顺序 T1→T9（¥20→¥118），
+// 3 个场景小游戏（poem/dice/paint）沿用所在街区档位。仅 T1/T9 来自需求，T2–T8 为线性插值占位值，
+// 正式数值确定后只改这里；上限随 welcome 下发给客户端，客户端先自行封顶再申报。
+const MINIGAME_CAPS = {
+  wuyi: 20, taiping: 32, pozi: 45, ifs: 57, jiefangxi: 69,
+  juzizhou: 81, chaozong: 94, xihu: 106, yuelu: 118,
+  poem: 106, dice: 69, paint: 32
+};
+const MAX_CLAIM_PLAYERS = 50000; // 单日最多记账的玩家数，防恶意刷 ID 撑爆状态文件
+const PLAYER_ID_RE = /^pid_[0-9a-f]{32}$/; // 客户端生成并存 localStorage 的匿名玩家 ID
+const SHANGHAI_DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
+function shanghaiDay(now = new Date()) {
+  try {
+    const parts = SHANGHAI_DAY.formatToParts(now), get = (t) => parts.find(p => p.type === t)?.value;
+    return `${get('year')}-${get('month')}-${get('day')}`;
+  } catch { return now.toISOString().slice(0, 10); } // 无 ICU 时退回 UTC 日期
+}
+let claimState = { day: '', claims: Object.create(null) }; // claims[玩家ID] = 当日全小游戏共享已领次数
+try {
+  const saved = JSON.parse(fs.readFileSync(CLAIM_STATE_FILE, 'utf8'));
+  if (saved && typeof saved.day === 'string' && saved.claims && typeof saved.claims === 'object') {
+    const claims = Object.create(null);
+    for (const [pid, v] of Object.entries(saved.claims)) {
+      if (!PLAYER_ID_RE.test(pid)) continue;
+      // 新格式 claims[pid]=次数；旧格式 claims[pid][game]=次数，迁移时求和封顶
+      let n = 0;
+      if (Number.isInteger(v)) n = v;
+      else if (v && typeof v === 'object') for (const [g, c] of Object.entries(v)) if (typeof MINIGAME_CAPS[g] === 'number' && Number.isInteger(c) && c > 0) n += c;
+      if (n > 0) claims[pid] = Math.min(CLAIMS_PER_DAY, n);
+    }
+    claimState = { day: saved.day, claims };
+  }
+} catch {}
+// 每次领奖同步原子落盘：重启/被杀都不丢计数；写入失败就不发奖（只发已记账的奖励）
+function saveClaimState() {
+  try {
+    fs.writeFileSync(CLAIM_STATE_FILE + '.tmp', JSON.stringify(claimState, null, 2));
+    fs.renameSync(CLAIM_STATE_FILE + '.tmp', CLAIM_STATE_FILE);
+    return true;
+  } catch (e) { console.error(`[claim] state write failed: ${e.message}`); return false; }
+}
+// 当日记账表；跨上海日期时清空昨日计数（下次落盘生效）
+function rollClaimDay() {
+  const today = shanghaiDay();
+  if (claimState.day !== today) claimState = { day: today, claims: Object.create(null) };
+  return claimState.claims;
+}
+// 某玩家当日全小游戏共享已领次数
+function claimCount(pid) {
+  const n = rollClaimDay()[pid];
+  return Number.isInteger(n) ? n : 0;
+}
+
 function handleMessage(client, raw) {
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
@@ -280,6 +337,7 @@ function handleMessage(client, raw) {
     if (!badgeCheck.ok) { logContentHit(client, 'badge', badgeCheck.category, p.badge); p.badge = '💼 负债打工人'; }
     p.netWorth = Math.round(validateNetWorth(client, msg.netWorth));
     if (typeof msg.money === 'number') validateBalance(client, msg.money);
+    if (typeof msg.playerId === 'string' && PLAYER_ID_RE.test(msg.playerId)) client.playerId = msg.playerId; // 小游戏领奖用的匿名玩家 ID
     if (typeof msg.x === 'number' && typeof msg.z === 'number') {
       p.x = Math.max(-80, Math.min(50, msg.x));
       p.z = Math.max(-45, Math.min(60, msg.z));
@@ -304,7 +362,9 @@ function handleMessage(client, raw) {
         richBoard: getRichBoard(),
         lotteryPool: worldState.lotteryPool,
         christmasBalls: worldState.christmasBalls,
-        nextCityEventAt
+        nextCityEventAt,
+        claimRules: { caps: MINIGAME_CAPS, decay: CLAIM_DECAY, limit: CLAIMS_PER_DAY }, // 客户端据此先封顶再申报
+        claimUsed: claimCount(client.playerId) // 该玩家今日全小游戏共享已领次数
       });
       broadcast({ type: 'player_join', player: p, onlineCount: clients.size }, client.id);
       broadcast({ type: 'rich_update', richBoard: getRichBoard(), billboards: worldState.billboards });
@@ -523,6 +583,25 @@ function handleMessage(client, raw) {
     return;
   }
 
+  if (msg.type === 'claim') { // 小游戏奖励申报：金额由客户端按表现上报，服务端封顶 × 当日衰减后才是入账金额
+    const game = typeof msg.game === 'string' ? msg.game : '';
+    const reply = (o) => sendWs(client, { type: 'claim_result', game, ...o });
+    const pid = typeof msg.playerId === 'string' ? msg.playerId : '';
+    if (!client.player || !PLAYER_ID_RE.test(pid) || pid !== client.playerId) return reply({ ok: false, reason: 'bad_player' }); // 必须是本连接 join 时登记的 ID
+    if (typeof MINIGAME_CAPS[game] !== 'number') return reply({ ok: false, reason: 'unknown_game' });
+    const amount = msg.amount;
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return reply({ ok: false, reason: 'bad_amount' });
+    if (amount > MINIGAME_CAPS[game]) return reply({ ok: false, reason: 'over_cap', cap: MINIGAME_CAPS[game] }); // 超顶直接拒收，不按上限截断
+    const used = claimCount(pid);
+    if (used >= CLAIMS_PER_DAY) return reply({ ok: false, reason: 'daily_limit', remaining: 0 });
+    if (amount === 0) return reply({ ok: true, granted: 0, index: used, decay: 1, remaining: CLAIMS_PER_DAY - used }); // 零收益不占当日次数
+    if (!claimState.claims[pid] && Object.keys(claimState.claims).length >= MAX_CLAIM_PLAYERS) return reply({ ok: false, reason: 'busy' });
+    const granted = Math.round(amount * CLAIM_DECAY[used]);
+    claimState.claims[pid] = used + 1;
+    if (!saveClaimState()) { claimState.claims[pid] = used; return reply({ ok: false, reason: 'state_error' }); } // 没记上账就不发奖
+    return reply({ ok: true, granted, index: used + 1, decay: CLAIM_DECAY[used], remaining: CLAIMS_PER_DAY - used - 1 });
+  }
+
   if (msg.type === 'interact' && client.player) {
     const target = clients.get(msg.targetId);
     const kind = msg.kind === 'redpacket' ? 'redpacket' : 'wave';
@@ -554,7 +633,26 @@ function handleMessage(client, raw) {
 const STATIC_DIRS = ['/src/', '/vendor/', '/utils/', '/assets/'];
 const STATIC_FILES = new Set(['/', '/index.html', '/game.css', '/favicon.ico']);
 const STATIC_EXTS = new Set(['.html', '.css', '.js', '.json', '.png', '.jpg', '.jpeg', '.webp', '.svg', '.glb', '.ico']);
-const GZIP_EXTS = new Set(['.html', '.css', '.js', '.json', '.svg']);
+// 20261225a：.glb 纳入压缩（模型几何未压缩，gzip 省约 68% 流量）；优先 brotli，压缩结果按 ETag 缓存避免重复压缩
+const GZIP_EXTS = new Set(['.html', '.css', '.js', '.json', '.svg', '.glb']);
+const compressCache = new Map(); // key: `${etag}:${enc}` -> Buffer
+function compressCached(etag, enc, data, cb) {
+  const key = `${etag}:${enc}`;
+  const hit = compressCache.get(key);
+  if (hit) return cb(null, hit);
+  const done = (err, buf) => {
+    if (!err && buf) {
+      if (compressCache.size >= 64) compressCache.clear();
+      compressCache.set(key, buf);
+    }
+    cb(err, buf);
+  };
+  if (enc === 'br') {
+    zlib.brotliCompress(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }, done);
+  } else {
+    zlib.gzip(data, { level: 6 }, done);
+  }
+}
 const server = http.createServer((req, res) => {
   let urlPath;
   try { urlPath = decodeURIComponent((req.url || '/').split('?')[0]); } catch { res.writeHead(400); return res.end('Bad Request'); }
@@ -590,11 +688,12 @@ const server = http.createServer((req, res) => {
         'Cache-Control': cache,
         ETag: etag
       };
-      const acceptGzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
-      if (acceptGzip && GZIP_EXTS.has(ext) && data.length > 1024) {
-        zlib.gzip(data, { level: 6 }, (gzErr, gz) => {
+      const acceptEnc = req.headers['accept-encoding'] || '';
+      const enc = /\bbr\b/.test(acceptEnc) ? 'br' : /\bgzip\b/.test(acceptEnc) ? 'gzip' : null;
+      if (enc && GZIP_EXTS.has(ext) && data.length > 1024) {
+        compressCached(etag, enc, data, (gzErr, gz) => {
           if (gzErr) { res.writeHead(200, headers); return res.end(req.method === 'HEAD' ? undefined : data); }
-          headers['Content-Encoding'] = 'gzip';
+          headers['Content-Encoding'] = enc;
           headers.Vary = 'Accept-Encoding';
           res.writeHead(200, headers);
           res.end(req.method === 'HEAD' ? undefined : gz);

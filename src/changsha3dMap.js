@@ -1,8 +1,8 @@
 // 长沙人生 · 1:1 真实长沙 GPS 经纬度 3D 地图 + 电影级 GLB 模型热插拔引擎
 import * as THREE from 'three';
 import { mergeGeometries } from '../utils/BufferGeometryUtils.js';
-import { GLTFLoader } from '../vendor/GLTFLoader.js';
-import { RoomEnvironment } from '../vendor/RoomEnvironment.js';
+import { GLTFLoader } from '../vendor/GLTFLoader.js?v=20261225a';
+import { RoomEnvironment } from '../vendor/RoomEnvironment.js?v=20261225a';
 
 // 原点：黄兴中路五一大道南侧（OSM 烘焙坐标与此原点一致，勿改；五一大道中心线在 z≈-6.5，路口约在原点北175米）
 export const GPS_ORIGIN = { lat: 28.1956, lng: 112.9765 };
@@ -159,7 +159,8 @@ export class ChangshaLowPolyWorld {
     this.buildPlayerAndCitizens();
     // 城市几何/贴图构建与 GLB 解析较重，延后到首帧之后，页面先打开、城市随后浮现
     setTimeout(() => this.loadOsmCityLayer(), 30);
-    setTimeout(() => this.loadCustomGlbModels(), 500);
+    // 20261225a：GLB 不再等 500ms，首帧后立刻并行拉（核心地标排前，远景橘子洲/大桥排后占连接队列尾）
+    setTimeout(() => this.loadCustomGlbModels(), 0);
     this.bindDragAndClick();
     this.progress(52, '五一广场街区就位，正在铺设真实建筑…');
     this.animate();
@@ -321,6 +322,7 @@ export class ChangshaLowPolyWorld {
     this.scene.add(this.sun.target);
 
     this.cityGlow = new THREE.PointLight(0xffe2b8, 0, 75);
+    this.cityGlow.visible = false; // 20261225a：默认白天强度 0 先关灯，setLightingMode 按时段开关
     this.cityGlow.position.set(4, 12, 14);
     this.scene.add(this.cityGlow);
 
@@ -329,6 +331,12 @@ export class ChangshaLowPolyWorld {
 
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('orientationchange', () => setTimeout(() => this.resize(), 120));
+  }
+
+  // 20261225a：手机纹理各向异性封顶 4（立面/路面原 16、招牌原 8，斜视角带宽浪费大）
+  _aniso(cap) {
+    const max = this.renderer?.capabilities.getMaxAnisotropy() || 1;
+    return Math.min(this.isMobile ? Math.min(cap, 4) : cap, max);
   }
 
   _applyPixelRatio(w, h) {
@@ -519,14 +527,14 @@ export class ChangshaLowPolyWorld {
 
   // 电影级 .glb 模型热插拔（仅列已存在文件，缺失地标用程序化模型，避免404）：坡子街/解放西/爱晚亭为程序化地标
   loadCustomGlbModels() {
-    this.loadBridgeGlb();
+    // 20261225a：核心区地标先发请求，远景橘子洲排最后；大桥在 slots 全部发出后再发
     const slots = [
       { id: 'ifs', file: 'ifs.glb', targetHeight: 452 / 12.5 }, // 竖向统一12.5m/单位：IFS T1 452m=36.16u
       { id: 'wuyi', file: 'huangxing.glb', targetHeight: 2.8 },
       { id: 'taiping', file: 'taiping.glb', targetHeight: 3.0 },
       { id: 'xihu', file: 'dufu.glb', targetHeight: 4.8 },
-      { id: 'juzizhou', file: 'juzizhou.glb', targetHeight: 4.2, rotationY: Math.PI / 4 }, // 坐北朝东南：模型面朝 +Z，绕 Y 转 45° 朝东南
-      { id: 'spot_oilfactory', file: 'oilfactory.glb', targetHeight: 3.2 }
+      { id: 'spot_oilfactory', file: 'oilfactory.glb', targetHeight: 3.2 },
+      { id: 'juzizhou', file: 'juzizhou.glb', targetHeight: 4.2, rotationY: Math.PI / 4 } // 坐北朝东南：模型面朝 +Z，绕 Y 转 45° 朝东南
     ];
     let glbSettled = 0;
     const glbDone = () => {
@@ -534,11 +542,10 @@ export class ChangshaLowPolyWorld {
       const pct = 86 + Math.round(14 * glbSettled / slots.length);
       this.progress(pct, glbSettled >= slots.length ? '长沙城已就位' : '正在安放地标建筑…');
     };
-    slots.forEach(({ id, file, targetHeight, rotationY }, slotIdx) => {
+    // 20261225a：文件清单固定存在，去掉 HEAD 预检与 320ms 错峰，失败走 loader 错误回调同样计数
+    slots.forEach(({ id, file, targetHeight, rotationY }) => {
       const url = `./assets/models/${file}?v=20261214d`;
-      setTimeout(() => fetch(url, { method: 'HEAD' }).then(res => {
-        if (!res.ok) { glbDone(); return; }
-        this.gltfLoader.load(url, (gltf) => {
+      this.gltfLoader.load(url, (gltf) => {
           const model = gltf.scene;
           // 【地标形态纠错样板 20261219，未部署】黄兴铜像去帽、杜甫江阁删虚构宝顶尖塔：
           // GLB 节点有命名（HatBrim/HatTop、Spire_*），在包围盒/缩放计算前整节点移除，
@@ -608,8 +615,8 @@ export class ChangshaLowPolyWorld {
           }
           glbDone();
         }, undefined, () => glbDone());
-      }).catch(() => glbDone()), slotIdx * 320);
     });
+    this.loadBridgeGlb();
   }
 
   // 【地标形态纠错样板 20261219，未部署】GLB 加载后的补件：太平匾字、油罐群扩容+锈迹、杜甫江阁南北连廊。
@@ -635,7 +642,7 @@ export class ChangshaLowPolyWorld {
       [42, 106, 170, 228].forEach(y => x.fillRect(0, y, 256, 2)); // 焊缝
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      tex.anisotropy = this._aniso(8);
       return this._rustTex = tex;
     };
     if (id === 'taiping') { // 匾字：覆盖 GLB 空白 Plaque_Face，正反两面
@@ -646,7 +653,7 @@ export class ChangshaLowPolyWorld {
       x.fillStyle = '#f2d488'; x.font = '900 118px KaiTi, "PingFang SC", serif';
       x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('太 平 街', 320, 102);
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      tex.anisotropy = this._aniso(8);
       const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
       const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 0.415), mat);
       plaque.position.set(0, 2.33, 0.155); wrap.add(plaque);
@@ -723,7 +730,7 @@ export class ChangshaLowPolyWorld {
         if (!osm || !osm.buildings) return;
 
         // 1. 生成 Sydney Atlas 5 套精细建筑立面贴图（深青钢蓝塔 / 冷银蓝玻璃塔 / 象牙米白商办 / 暖陶红砖老街 / 浅灰住宅）
-        const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+        const maxAniso = this._aniso(16);
         // 程序化立面：楼层板带 + 窗格反射差异（亮/中/暗/暖光）+ 竖向龙骨 + 空调机位 + 雨水污渍 + 颗粒
         const makeAtlasTex = (st) => {
           const c = document.createElement('canvas'); c.width = 512; c.height = 512;
@@ -1823,6 +1830,8 @@ export class ChangshaLowPolyWorld {
       neon = 0.16; reflect = 0.10;
       if (U) { U.exposure.value = 1.02; U.hazeColor.value.setHex(0x94aabb); U.hazeStrength.value = 0.19; U.saturation.value = 1.04; }
     }
+    // 20261225a：白天 cityGlow 强度为 0 时直接关灯，少一个点光源参与全部 Standard 着色（切时段才重编译，程序有缓存）
+    this.cityGlow.visible = this.cityGlow.intensity > 0;
     // 天气修正：阴/多云压太阳抬环境光，雨雪雾收雾距降饱和，雨天地面湿润反光
     const wx = this._weather || 'clear';
     const wet = wx === 'rain' ? 1 : 0;
@@ -1942,7 +1951,7 @@ export class ChangshaLowPolyWorld {
     this.waterTex.colorSpace = THREE.SRGBColorSpace;
     this.waterTex.wrapS = this.waterTex.wrapT = THREE.RepeatWrapping;
     this.waterTex.repeat.set(10, 8);
-    this.waterTex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    this.waterTex.anisotropy = this._aniso(4);
     this.waterMat = new THREE.MeshStandardMaterial({ map: this.waterTex, color: 0x809c98, roughness: 0.24, metalness: 0, envMapIntensity: 0.32 });
     // r160：复用 map_fragment 的线性采样和天光 uniform，不渲染第二台相机。
     this.waterMat.onBeforeCompile = shader => {
@@ -1999,7 +2008,7 @@ export class ChangshaLowPolyWorld {
       }
       const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
       t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.12, 0.12);
-      t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy()); return t; })();
+      t.anisotropy = this._aniso(8); return t; })();
     const landShape = new THREE.Shape();
     landShape.moveTo(shoreX(-68), 68);
     for (let z = -64; z <= 88; z += 4) landShape.lineTo(shoreX(z), -z);
@@ -2271,7 +2280,7 @@ export class ChangshaLowPolyWorld {
     rctx.fillStyle = '#e8e6df';
     [64, 186].forEach(y => { for (let x = 8; x < 512; x += 64) rctx.fillRect(x, y, 34, 6); }); // 车道虚线
     const rampTex = new THREE.CanvasTexture(rampC); rampTex.colorSpace = THREE.SRGBColorSpace;
-    rampTex.anisotropy = Math.min(8, this.renderer?.capabilities.getMaxAnisotropy() || 1);
+    rampTex.anisotropy = this._aniso(8);
     const rampTopMat = new THREE.MeshStandardMaterial({ map: rampTex, roughness: 0.92 });
     const rampSideMat = new THREE.MeshStandardMaterial({ color: 0x8b9299, roughness: 0.85 });
     [[-70, -8.9, 0.104], [-16, -6.3, -0.104]].forEach(([rx, rz, pitch]) => {
@@ -2297,9 +2306,8 @@ export class ChangshaLowPolyWorld {
 
   loadBridgeGlb() {
     const url = './assets/models/juzizhou-bridge.glb?v=20261216a';
-    fetch(url, { method: 'HEAD' }).then(res => {
-      if (!res.ok) return;
-      this.gltfLoader.load(url, (gltf) => {
+    // 20261225a：去 HEAD 预检，失败走错误回调保留占位桥
+    this.gltfLoader.load(url, (gltf) => {
         const model = gltf.scene;
         model.position.set(-43, 0.92, -7.6); model.rotation.y = -0.048; model.scale.z = 0.24; // GLB桥宽3.8单位→0.91单位≈23m含栏杆
         model.traverse(c => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true;
@@ -2309,8 +2317,7 @@ export class ChangshaLowPolyWorld {
         this.scene.add(model);
         if (this.bridgePlaceholder) { this.scene.remove(this.bridgePlaceholder); this.bridgePlaceholder = null; }
         this.bridgeModel = model;
-      }, undefined, () => {});
-    }).catch(() => {});
+    }, undefined, () => {});
   }
 
   makePad(x, z, w, d) {
@@ -2494,7 +2501,7 @@ export class ChangshaLowPolyWorld {
       x.shadowColor = '#ff5a3c'; x.shadowBlur = 18; x.fillStyle = '#ffd166';
       x.fillText('超 级 文 和 友 · 长 沙', 512, 32);
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      tex.anisotropy = this._aniso(8);
       const mat = new THREE.MeshBasicMaterial({ map: tex });
       this.ledMats.push(mat);
       const east = new THREE.Mesh(new THREE.PlaneGeometry(5.8, 3.0), mat);
@@ -2588,7 +2595,7 @@ export class ChangshaLowPolyWorld {
     const y0 = hi ? (lines.length > 2 ? 205 : 245) : 126;
     lines.forEach((ln, i) => ctx.fillText(ln, 28 * k, y0 + i * (hi ? 96 : 52)));
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(8, this.renderer?.capabilities.getMaxAnisotropy() || 1);
+    tex.anisotropy = this._aniso(8);
     return tex;
   }
 
@@ -2686,7 +2693,7 @@ export class ChangshaLowPolyWorld {
     }
     ctx.fillText(text, W / 2, H / 2 + 4);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(8, this.renderer?.capabilities.getMaxAnisotropy() || 1);
+    tex.anisotropy = this._aniso(8);
     return tex;
   }
 
@@ -2707,7 +2714,7 @@ export class ChangshaLowPolyWorld {
     sctx.textAlign = 'center'; sctx.textBaseline = 'middle';
     sctx.fillText('长 沙 人 生', 512, 134);
     const sideTex = new THREE.CanvasTexture(sideC); sideTex.colorSpace = THREE.SRGBColorSpace;
-    sideTex.anisotropy = Math.min(8, this.renderer?.capabilities.getMaxAnisotropy() || 1);
+    sideTex.anisotropy = this._aniso(8);
     [-1, 1].forEach(s => {
       // 弧面：与艇身同椭球面片（略放大防z-fight），字贴合艇身弯曲
       const phiC = s > 0 ? Math.PI : 0; // +X / -X 两侧中心
@@ -3198,12 +3205,43 @@ export class ChangshaLowPolyWorld {
     return animating;
   }
 
+  // 20261225a：遮挡包围盒空间网格（16 单位一格），只查相机→锚点线段 AABB 覆盖格内的候选，
+  // 与全量遍历结果一致（相交盒必与线段共享一格），893 盒全查一轮约 0.9ms 的尖峰可降一个量级
+  _occCandidates(list, cacheKey, x0, z0, x1, z1) {
+    if (!list || !list.length) return list || [];
+    let cache = this[cacheKey];
+    if (!cache || cache.len !== list.length) {
+      const cell = 16, grid = new Map();
+      for (const b of list) {
+        const ix0 = Math.floor(b.minX / cell), ix1 = Math.floor(b.maxX / cell);
+        const iz0 = Math.floor(b.minZ / cell), iz1 = Math.floor(b.maxZ / cell);
+        for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
+          const k = ix * 4096 + iz;
+          let arr = grid.get(k); if (!arr) grid.set(k, arr = []);
+          arr.push(b);
+        }
+      }
+      cache = this[cacheKey] = { len: list.length, grid, cell, stamp: 0, out: [] };
+    }
+    const { grid, cell, out } = cache;
+    out.length = 0;
+    const stamp = ++cache.stamp;
+    const ix0 = Math.floor(Math.min(x0, x1) / cell), ix1 = Math.floor(Math.max(x0, x1) / cell);
+    const iz0 = Math.floor(Math.min(z0, z1) / cell), iz1 = Math.floor(Math.max(z0, z1) / cell);
+    for (let ix = ix0; ix <= ix1; ix++) for (let iz = iz0; iz <= iz1; iz++) {
+      const arr = grid.get(ix * 4096 + iz);
+      if (!arr) continue;
+      for (const b of arr) if (b._occStamp !== stamp) { b._occStamp = stamp; out.push(b); }
+    }
+    return out;
+  }
+
   // 通用锚点遮挡：楼体包围盒+圣诞树冠；锚点所在楼体本身不算遮挡
   _anchorOccluded(x, y, z) {
     const cam = this.camera.position;
     const vx = x - cam.x, vy = y - cam.y, vz = z - cam.z;
     const dist = Math.hypot(vx, vy, vz) || 1;
-    for (const b of (this._pinOccluders || [])) {
+    for (const b of this._occCandidates(this._pinOccluders, '_pinOccGrid', cam.x, cam.z, x, z)) {
       if (x > b.minX - 0.3 && x < b.maxX + 0.3 && y > b.minY - 0.3 && y < b.maxY + 0.3 && z > b.minZ - 0.3 && z < b.maxZ + 0.3) continue;
       if (b.maxX < Math.min(cam.x, x) || b.minX > Math.max(cam.x, x) ||
           b.maxZ < Math.min(cam.z, z) || b.minZ > Math.max(cam.z, z) || b.maxY < Math.min(cam.y, y)) continue;
@@ -3257,7 +3295,7 @@ export class ChangshaLowPolyWorld {
       const canopyR = this._christmasTierAt((py - bot) / (top - bot)) * 1.02 - 0.12;
       if (Math.hypot(px - tree.x, pz - tree.z) < canopyR) return { visible: false, facing };
     }
-    for (const b of (this._christmasOccluders || [])) {
+    for (const b of this._occCandidates(this._christmasOccluders, '_xmasOccGrid', cam.x, cam.z, bx, bz)) {
       if (b.maxX < Math.min(cam.x, bx) || b.minX > Math.max(cam.x, bx) ||
           b.maxZ < Math.min(cam.z, bz) || b.minZ > Math.max(cam.z, bz)) continue;
       let t0 = 0, t1 = 1, hit = true;

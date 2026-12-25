@@ -8,10 +8,21 @@
   <meta property="og:title" content="长沙人生 · Changsha Life（3D 五一广场多人联机）" />
   <meta property="og:description" content="点开即玩 3D 真实长沙五一广场，和微信好友同屏逛潮宗街、油脂厂、太平老街，比拼实时首富榜！" />
   <link rel="stylesheet" href="./game.css?v=20261222a" />
+  <!-- 20261225a：模块链预加载，省手机网络串行 RTT；vendor 带版本号走 immutable 长缓存 -->
+  <link rel="modulepreload" href="./vendor/three.module.js?v=20261225a" />
+  <link rel="modulepreload" href="./src/game.js?v=20261225a" />
+  <link rel="modulepreload" href="./src/changsha3dMap.js?v=20261225a" />
+  <link rel="modulepreload" href="./vendor/GLTFLoader.js?v=20261225a" />
+  <link rel="modulepreload" href="./vendor/RoomEnvironment.js?v=20261225a" />
+  <link rel="modulepreload" href="./utils/BufferGeometryUtils.js" />
+  <link rel="modulepreload" href="./src/multiplayer.js?v=20261225a" />
+  <link rel="modulepreload" href="./src/sfx.js?v=20261213d" />
+  <link rel="modulepreload" href="./src/poster.js?v=20261213d" />
+  <link rel="preload" as="fetch" href="./assets/changsha_atlas_osm.json?v=20261213b" crossorigin />
   <script type="importmap">
     {
       "imports": {
-        "three": "./vendor/three.module.js"
+        "three": "./vendor/three.module.js?v=20261225a"
       }
     }
   </script>
@@ -161,6 +172,6 @@
     <div id="fx"></div>
   </div>
 
-  <script type="module" src="./src/game.js?v=20261224b"></script>
+  <script type="module" src="./src/game.js?v=20261225a"></script>
 </body>
 </html>
